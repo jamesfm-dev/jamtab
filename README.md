@@ -17,3 +17,7 @@ Chrome extension (Manifest V3). On an Ultimate Guitar tab page it adds a floatin
 - Some videos block embedding; they are skipped automatically.
 - Auto-scroll clicks Ultimate Guitar's own "Auto scroll" button if found, otherwise scrolls the page slowly.
 - Tests: `node --test`
+
+---
+
+*Disclaimer: This repository and its author are not associated with or affiliated with the Ultimate Guitar website.*
