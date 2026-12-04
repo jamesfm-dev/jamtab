@@ -52,7 +52,7 @@
     <div class="body">
       <div class="row"><input type="text" id="q" aria-label="Search"><button id="search">Search</button></div>
       <div class="player" id="player">Pick a track</div>
-      <div class="row"><button id="play" aria-label="Play">▶ Play</button><span id="time">0:00 / 0:00</span></div>
+      <div class="row"><button id="play" aria-label="Play">▶ Play</button><button id="replay" aria-label="Replay" title="Replay from start (R)">↺ Replay</button><span id="time">0:00 / 0:00</span></div>
       <div class="row"><span>Vol</span><input type="range" id="vol" min="0" max="100" aria-label="Volume">
         <select id="speed" aria-label="Speed"><option>0.5</option><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option></select></div>
       <div class="row"><span>Count-in</span>
@@ -196,6 +196,7 @@
           timers.forEach(clearTimeout);
           oscs.forEach((o) => { try { o.stop(); } catch (e) { /* already stopped */ } });
           overlay.classList.remove('on');
+          if (count === c) count = null;
           resolve(false);
         },
       };
@@ -213,7 +214,7 @@
         oscs.push(osc);
         timers.push(setTimeout(() => { overlay.textContent = String(beats - i); overlay.classList.add('on'); }, (at - audioCtx.currentTime) * 1000));
       }
-      timers.push(setTimeout(() => { overlay.classList.remove('on'); resolve(true); }, (t0 + beats * interval - audioCtx.currentTime) * 1000));
+      timers.push(setTimeout(() => { overlay.classList.remove('on'); if (count === c) count = null; resolve(true); }, (t0 + beats * interval - audioCtx.currentTime) * 1000));
     });
   }
 
@@ -258,11 +259,7 @@
     }
     if (!ready) { pendingPlay = true; state = 'counting'; setUi(); return; }
     state = 'counting'; setUi();
-    if (S.beats > 0) {
-      const ok = await countIn(S.beats, S.bpm);
-      count = null;
-      if (!ok) return;
-    }
+    if (S.beats > 0 && !(await countIn(S.beats, S.bpm))) return;
     cmd('playVideo');
     state = 'playing'; setUi();
     if (S.autoscroll) startScroll();
@@ -270,8 +267,21 @@
 
   const toggle = () => (state === 'idle' ? startPlay() : stopAll());
 
+  function replay() {
+    stopAll();
+    if (sel < 0 && !tracks.some((t) => !bad.has(t.id))) return setStatus('No tracks to play');
+    if (S.autoscroll) window.scrollTo(0, 0);
+    if (ready) {
+      cmd('seekTo', [0, true]);
+      if (S.beats > 0) cmd('pauseVideo');
+      $('time').textContent = $('time').textContent.replace(/^\d+:\d+/, '0:00');
+    }
+    startPlay();
+  }
+
   // ---------- events ----------
   $('play').onclick = toggle;
+  $('replay').onclick = replay;
   $('search').onclick = search;
   $('q').onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; save(); };
@@ -282,11 +292,17 @@
   $('auto').onchange = (e) => { S.autoscroll = e.target.checked; save(); };
 
   window.addEventListener('keydown', (e) => {
-    if (e.code !== 'Space' || e.repeat) return;
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.composedPath()[0];
-    if (t && (/^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(t.tagName) || t.isContentEditable)) return;
-    e.preventDefault(); e.stopPropagation();
-    toggle();
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    if (e.code === 'Space') {
+      if (t && t.tagName === 'BUTTON') return;
+      e.preventDefault(); e.stopPropagation();
+      toggle();
+    } else if (!e.shiftKey && (e.key === 'r' || e.key === 'R')) {
+      e.preventDefault(); e.stopPropagation();
+      replay();
+    }
   }, true);
 
   // drag
