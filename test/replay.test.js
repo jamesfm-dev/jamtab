@@ -9,6 +9,7 @@ function setup() {
   const cmds = [];
   const scrolls = [];
   const scrollDeltas = [];
+  const saves = [];
   let now = 0;
   let nextRaf = 1;
   const rafs = new Map();
@@ -59,7 +60,7 @@ function setup() {
 
   const ctx = {
     chrome: {
-      storage: { local: { get: (_, cb) => cb({ jamtab: { beats: 2, bpm: 240, autoscroll: true } }), set() {} } },
+      storage: { local: { get: (_, cb) => cb({ jamtab: { beats: 2, bpm: 240, autoscroll: true } }), set: (v) => saves.push(v) } },
       runtime: {
         lastError: null,
         sendMessage: (msg, cb) => cb({ ok: true, results: [{ id: 'IptBgUaXPMw', title: 'Track 1', duration: '3:00', channel: 'Ch' }] }),
@@ -155,7 +156,7 @@ function setup() {
   };
   const tickSpa = () => { for (const fn of intervals) fn(); };
 
-  return { $, cmds, scrolls, scrollDeltas, timeouts, flushTimers, key, msg, isScrolling, stepFrame, tickSpa, location: ctx.location };
+  return { $, cmds, scrolls, scrollDeltas, saves, timeouts, flushTimers, key, msg, isScrolling, stepFrame, tickSpa, location: ctx.location };
 }
 
 (async () => {
@@ -392,6 +393,170 @@ function setup() {
 
     s.$('auto').onchange({ target: { checked: true } });
     assert.strictEqual(s.isScrolling(), true);
+  }
+
+  // 10. Loop toggle, L shortcut, and session-only (no storage writes)
+  {
+    const s = setup();
+    assert.strictEqual(s.$('loop').checked, false);
+
+    s.$('loop').onchange({ target: { checked: true } });
+    assert.strictEqual(s.$('loop').checked, true);
+    s.$('loop').onchange({ target: { checked: false } });
+    assert.strictEqual(s.$('loop').checked, false);
+
+    assert.strictEqual(s.key({ key: 'l', composedPath: () => [{ tagName: 'BUTTON' }] }), true);
+    assert.strictEqual(s.$('loop').checked, true);
+    assert.strictEqual(s.key({ key: 'L' }), true);
+    assert.strictEqual(s.$('loop').checked, false);
+
+    assert.strictEqual(s.key({ key: 'l', ctrlKey: true }), false);
+    assert.strictEqual(s.key({ key: 'l', metaKey: true }), false);
+    assert.strictEqual(s.key({ key: 'l', altKey: true }), false);
+    assert.strictEqual(s.key({ key: 'L', shiftKey: true }), false);
+    assert.strictEqual(s.key({ key: 'l', composedPath: () => [{ tagName: 'INPUT' }] }), false);
+    assert.strictEqual(s.$('loop').checked, false);
+    assert.deepStrictEqual(s.saves, []);
+  }
+
+  // 11. Loop ON with count-in (beats > 0) & Auto-scroll ON: loops on end, scrolls to top, preserves speed, repeats again
+  {
+    const s = setup();
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+    s.$('play').onclick();
+    await s.flushTimers();
+    s.msg({ event: 'infoDelivery', info: { currentTime: 180, duration: 180 } });
+
+    for (let i = 0; i < 3; i++) s.$('scroll-up').onclick();
+    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    s.key({ key: 'l' });
+    assert.strictEqual(s.$('loop').checked, true);
+
+    s.cmds.length = 0;
+    s.msg({ event: 'infoDelivery', info: { playerState: 0 } });
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.strictEqual(s.isScrolling(), false);
+    assert.deepStrictEqual(s.scrolls, [[0, 0]]);
+    assert.strictEqual(s.$('time').textContent, '0:00 / 3:00');
+    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.deepStrictEqual(
+      s.cmds.map((c) => [c.func, c.args]),
+      [['seekTo', [0, true]], ['pauseVideo', []]],
+    );
+
+    await s.flushTimers();
+    assert.deepStrictEqual(s.cmds.slice(2).map((c) => c.func), ['playVideo']);
+    assert.strictEqual(s.isScrolling(), true);
+
+    // Second track end loops again
+    s.cmds.length = 0;
+    s.scrolls.length = 0;
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.deepStrictEqual(s.scrolls, [[0, 0]]);
+    assert.deepStrictEqual(
+      s.cmds.map((c) => [c.func, c.args]),
+      [['seekTo', [0, true]], ['pauseVideo', []]],
+    );
+    await s.flushTimers();
+    assert.deepStrictEqual(s.cmds.slice(2).map((c) => c.func), ['playVideo']);
+    assert.strictEqual(s.isScrolling(), true);
+  }
+
+  // 12. Loop ON seamless (beats === 0): dedupes paired playerState 0, loops again after playback resumes
+  {
+    const s = setup();
+    s.$('beats').onchange({ target: { value: '0' } });
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+    s.$('play').onclick();
+    await s.flushTimers();
+    s.key({ key: 'l' });
+
+    s.cmds.length = 0;
+    s.msg({ event: 'infoDelivery', info: { playerState: 0 } });
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.deepStrictEqual(s.scrolls, [[0, 0]]);
+    assert.deepStrictEqual(
+      s.cmds.map((c) => [c.func, c.args]),
+      [['seekTo', [0, true]], ['playVideo', []]],
+    );
+
+    // Playback resumes (1), then ends again (0) -> loops again
+    s.cmds.length = 0;
+    s.scrolls.length = 0;
+    s.msg({ event: 'onStateChange', info: 1 });
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.deepStrictEqual(s.scrolls, [[0, 0]]);
+    assert.deepStrictEqual(
+      s.cmds.map((c) => [c.func, c.args]),
+      [['seekTo', [0, true]], ['playVideo', []]],
+    );
+  }
+
+  // 13. Loop ON with Auto-scroll OFF still scrolls to top on loop; manual replay click does not
+  {
+    const s = setup();
+    s.$('auto').onchange({ target: { checked: false } });
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+
+    // Manual click passes a truthy event object to onclick; verify it does not scroll when Auto-scroll is off
+    s.$('replay').onclick({ type: 'click' });
+    await s.flushTimers();
+    assert.deepStrictEqual(s.scrolls, []);
+    assert.strictEqual(s.isScrolling(), false);
+
+    s.key({ key: 'l' });
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.deepStrictEqual(s.scrolls, [[0, 0]]);
+    await s.flushTimers();
+    assert.strictEqual(s.isScrolling(), false);
+  }
+
+  // 14. Loop edge cases: idle/paused playerState 0 doesn't loop, SPA switch resets loop, unchecking mid-song stops normally
+  {
+    const s = setup();
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+    s.key({ key: 'l' });
+
+    // Idle playerState 0 does not loop
+    s.cmds.length = 0;
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.strictEqual(s.cmds.length, 0);
+    assert.deepStrictEqual(s.scrolls, []);
+
+    // Paused playerState 0 does not loop
+    s.$('play').onclick();
+    await s.flushTimers();
+    s.key({ code: 'Space' });
+    s.cmds.length = 0;
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.strictEqual(s.cmds.length, 0);
+
+    // SPA navigation resets loop to false
+    s.location.href = 'https://tabs.ultimate-guitar.com/tab/oasis/live-forever-chords-99999';
+    s.tickSpa();
+    assert.strictEqual(s.$('loop').checked, false);
+
+    // Unchecking Loop mid-song makes end stop normally and reset scroll speed
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+    s.key({ key: 'l' });
+    s.$('play').onclick();
+    await s.flushTimers();
+    for (let i = 0; i < 3; i++) s.$('scroll-up').onclick();
+    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    s.key({ key: 'l' });
+    assert.strictEqual(s.$('loop').checked, false);
+
+    s.cmds.length = 0;
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.strictEqual(s.isScrolling(), false);
+    assert.strictEqual(s.$('play').textContent, '▶ Play');
+    assert.strictEqual(s.$('scroll-speed').textContent, '2');
+    assert.strictEqual(s.cmds.length, 0);
   }
 
   console.log('ok');

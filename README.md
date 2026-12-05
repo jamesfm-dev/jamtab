@@ -10,12 +10,13 @@ Chrome extension (Manifest V3). On an Ultimate Guitar tab page it adds a floatin
 ## Use
 - The panel searches `<artist> <song> guitar backing track` automatically; edit the box to search something else.
 - Click a track, then **Play**. A big 3-2-1 count-in with a metronome click runs before the music starts (beats: off/2/4/8, BPM set by hand).
-- Volume, playback speed, and **Auto-scroll** (with `–`/`+` speed controls, 1–10) are in the panel. **Replay** rewinds to `0:00`, scrolls back to the top when auto-scroll is on, and restarts with the count-in. **Space** toggles play/pause and **R** replays (when you're not typing).
+- Volume, playback speed, **Auto-scroll** (with `–`/`+` speed controls, 1–10), and **Loop** are in the panel. **Replay** rewinds to `0:00`, scrolls back to the top when auto-scroll is on, and restarts with the count-in. **Loop** repeats the track from `0:00` with the count-in when it ends and scrolls back to the top. **Space** toggles play/pause, **R** replays, and **L** toggles loop (when you're not typing).
 - Drag the header to move the panel; `–` collapses it.
 
 ## Notes
 - Some videos block embedding; they are skipped automatically.
 - Auto-scroll scrolls the page directly (default speed `2`), can be toggled mid-song, stops if you pause inside the YouTube player, keeps your speed across Pause/Replay, and resets to `2` when a song ends or you switch tabs.
+- Loop keeps your auto-scroll speed, scrolls back to the top even when Auto-scroll is off, and resets to off when you reload or switch tabs.
 - Tests: `node --test`
 
 ---

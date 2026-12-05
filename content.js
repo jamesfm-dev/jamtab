@@ -15,6 +15,7 @@
   const bad = new Set(); // video ids that can't be embedded
   let audioCtx = null;
   let scrollSpeed = SCROLL_DEFAULT;
+  let loop = false;
   let ytState = -1;
   let raf = 0;
   let listenTimer = 0;
@@ -46,7 +47,7 @@
   .list button.bad { opacity: .45; }
   .list small { display: block; color: #aaa; }
   .status { color: #aaa; font-size: 12px; min-height: 1em; }
-  label { display: flex; align-items: center; gap: 4px; }
+  label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
   .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font: 800 30vh system-ui, sans-serif;
     color: #fff; text-shadow: 0 0 30px #000, 0 0 8px #000; pointer-events: none; z-index: 2147483647; }
   .overlay.on { display: flex; }`;
@@ -63,7 +64,8 @@
       <div class="row"><span>Count-in</span>
         <select id="beats" aria-label="Count-in beats"><option value="0">off</option><option>2</option><option>4</option><option>8</option></select>
         <span>beats @</span><input type="number" id="bpm" min="40" max="240" aria-label="BPM"></div>
-      <div class="row"><label style="flex:1"><input type="checkbox" id="auto"> Auto-scroll</label>
+      <div class="row"><label><input type="checkbox" id="auto"> Auto-scroll</label>
+        <label style="flex:1" title="Loop track (L)"><input type="checkbox" id="loop"> Loop</label>
         <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
         <span id="scroll-speed">2</span>
         <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div>
@@ -164,9 +166,13 @@
   function onPlayerState(ps) {
     if (ps === ytState) return;
     ytState = ps;
-    if (ps === 0) {
-      stopAll(true);
-      setScrollSpeed(SCROLL_DEFAULT);
+    if (ps === 0 && state !== 'counting') {
+      if (loop && state === 'playing') {
+        replay(true);
+      } else {
+        stopAll(true);
+        setScrollSpeed(SCROLL_DEFAULT);
+      }
     } else if (ps === 2 && state === 'playing') {
       stopAll(true);
     }
@@ -237,7 +243,11 @@
     });
   }
 
-  // ---------- auto-scroll ----------
+  // ---------- auto-scroll & loop ----------
+  function setLoop(on) {
+    loop = !!on;
+    $('loop').checked = loop;
+  }
   function setScrollSpeed(n) {
     scrollSpeed = Math.min(SCROLL_MAX, Math.max(SCROLL_MIN, n));
     $('scroll-speed').textContent = String(scrollSpeed);
@@ -280,7 +290,7 @@
     setUi();
   }
 
-  async function startPlay() {
+  async function startPlay(fromEnd = false) {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
     audioCtx.resume();
     if (sel < 0) {
@@ -292,7 +302,7 @@
     if (!ready) { pendingPlay = true; state = 'counting'; setUi(); return; }
     state = 'counting'; setUi();
     if (S.beats > 0 && !(await countIn(S.beats, S.bpm))) return;
-    ytState = -1;
+    if (!fromEnd || S.beats > 0) ytState = -1;
     cmd('playVideo');
     state = 'playing'; setUi();
     if (S.autoscroll) startScroll();
@@ -300,21 +310,21 @@
 
   const toggle = () => (state === 'idle' ? startPlay() : stopAll());
 
-  function replay() {
-    stopAll(S.beats === 0);
+  function replay(fromEnd = false) {
+    stopAll(fromEnd || S.beats === 0);
     if (sel < 0 && !tracks.some((t) => !bad.has(t.id))) return setStatus('No tracks to play');
-    if (S.autoscroll) window.scrollTo(0, 0);
+    if (fromEnd || S.autoscroll) window.scrollTo(0, 0);
     if (ready) {
       cmd('seekTo', [0, true]);
       if (S.beats > 0) cmd('pauseVideo');
       $('time').textContent = $('time').textContent.replace(/^\d+:\d+/, '0:00');
     }
-    startPlay();
+    startPlay(fromEnd);
   }
 
   // ---------- events ----------
   $('play').onclick = toggle;
-  $('replay').onclick = replay;
+  $('replay').onclick = () => replay();
   $('search').onclick = search;
   $('q').onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; save(); };
@@ -329,6 +339,7 @@
       if (S.autoscroll) startScroll(); else stopScroll();
     }
   };
+  $('loop').onchange = (e) => setLoop(e.target.checked);
   $('scroll-down').onclick = () => setScrollSpeed(scrollSpeed - 1);
   $('scroll-up').onclick = () => setScrollSpeed(scrollSpeed + 1);
 
@@ -343,6 +354,9 @@
     } else if (!e.shiftKey && (e.key === 'r' || e.key === 'R')) {
       e.preventDefault(); e.stopPropagation();
       replay();
+    } else if (!e.shiftKey && (e.key === 'l' || e.key === 'L')) {
+      e.preventDefault(); e.stopPropagation();
+      setLoop(!loop);
     }
   }, true);
 
@@ -369,6 +383,7 @@
     lastHref = location.href;
     stopAll();
     setScrollSpeed(SCROLL_DEFAULT);
+    setLoop(false);
     tracks = []; sel = -1; ready = false; ytState = -1; bad.clear();
     $('player').textContent = 'Pick a track';
     renderList();
@@ -385,6 +400,7 @@
     $('bpm').value = S.bpm;
     $('auto').checked = S.autoscroll;
     setScrollSpeed(SCROLL_DEFAULT);
+    setLoop(false);
     panel.classList.toggle('collapsed', S.collapsed);
     $('collapse').textContent = S.collapsed ? '+' : '–';
     if (S.pos) Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
