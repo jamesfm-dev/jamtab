@@ -3,6 +3,7 @@
 
   const YT = 'https://www.youtube.com';
   const DEFAULTS = { bpm: 100, beats: 4, volume: 80, speed: 1, autoscroll: true, pos: null, collapsed: false };
+  const SCROLL_MIN = 1, SCROLL_MAX = 10, SCROLL_DEFAULT = 3, SCROLL_PX = 10;
   let S = { ...DEFAULTS };
   let tracks = [];
   let sel = -1;
@@ -12,7 +13,8 @@
   let count = null; // active count-in {cancel}
   const bad = new Set(); // video ids that can't be embedded
   let audioCtx = null;
-  let ugBtn = null;
+  let scrollSpeed = SCROLL_DEFAULT;
+  let ytState = -1;
   let raf = 0;
   let listenTimer = 0;
   let lastHref = location.href;
@@ -31,7 +33,9 @@
   input[type=number] { width: 60px; }
   input[type=range] { flex: 1; }
   button { background: #3a3f4b; color: #eee; border: 0; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
-  button:hover { background: #4a5060; }
+  button:hover:not(:disabled) { background: #4a5060; }
+  button:disabled { opacity: .4; cursor: default; }
+  #scroll-speed { min-width: 18px; text-align: center; }
   #play { background: #1f8f4e; font-weight: 600; min-width: 90px; }
   .player { width: 248px; height: 140px; background: #000; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #888; overflow: hidden; }
   iframe { width: 100%; height: 100%; border: 0; }
@@ -58,7 +62,10 @@
       <div class="row"><span>Count-in</span>
         <select id="beats" aria-label="Count-in beats"><option value="0">off</option><option>2</option><option>4</option><option>8</option></select>
         <span>beats @</span><input type="number" id="bpm" min="40" max="240" aria-label="BPM"></div>
-      <label><input type="checkbox" id="auto"> Auto-scroll after count-in</label>
+      <div class="row"><label style="flex:1"><input type="checkbox" id="auto"> Auto-scroll</label>
+        <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
+        <span id="scroll-speed">3</span>
+        <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div>
       <div class="status" id="status"></div>
       <div class="list" id="list"></div>
     </div>
@@ -133,7 +140,7 @@
   function selectTrack(i) {
     const t = tracks[i];
     if (!t || !/^[\w-]{11}$/.test(t.id)) return;
-    sel = i; ready = false;
+    sel = i; ready = false; ytState = -1;
     clearInterval(listenTimer);
     const p = $('player');
     p.textContent = '';
@@ -151,6 +158,17 @@
     p.appendChild(f);
     $('time').textContent = '0:00 / 0:00';
     renderList();
+  }
+
+  function onPlayerState(ps) {
+    if (ps === ytState) return;
+    ytState = ps;
+    if (ps === 0) {
+      stopAll(true);
+      setScrollSpeed(SCROLL_DEFAULT);
+    } else if (ps === 2 && state === 'playing') {
+      stopAll(true);
+    }
   }
 
   window.addEventListener('message', (e) => {
@@ -171,9 +189,9 @@
         const dur = info.duration != null ? info.duration : 0;
         $('time').textContent = `${fmt(cur)} / ${fmt(dur)}`;
       }
-      if (info.playerState === 0) stopAll();
-    } else if (m.event === 'onStateChange' && info === 0) {
-      stopAll();
+      if (typeof info.playerState === 'number') onPlayerState(info.playerState);
+    } else if (m.event === 'onStateChange' && typeof info === 'number') {
+      onPlayerState(info);
     } else if (m.event === 'onError') {
       if (tracks[sel]) bad.add(tracks[sel].id);
       setStatus("That video can't be embedded; trying the next one.");
@@ -219,17 +237,30 @@
   }
 
   // ---------- auto-scroll ----------
+  function setScrollSpeed(n) {
+    scrollSpeed = Math.min(SCROLL_MAX, Math.max(SCROLL_MIN, n));
+    $('scroll-speed').textContent = String(scrollSpeed);
+    $('scroll-down').disabled = scrollSpeed <= SCROLL_MIN;
+    $('scroll-up').disabled = scrollSpeed >= SCROLL_MAX;
+  }
   function startScroll() {
-    ugBtn = [...document.querySelectorAll('button, [role=button]')].find((el) => /^auto\s*scroll$/i.test(el.textContent.trim()));
-    if (ugBtn) return ugBtn.click();
-    // shortcut: fixed 25px/s fallback speed, add a speed control if users ask
+    if (raf) return;
     let last = performance.now();
-    const step = (now) => { window.scrollBy(0, 25 * (now - last) / 1000); last = now; raf = requestAnimationFrame(step); };
+    let acc = 0;
+    const step = (now) => {
+      const dt = Math.max(0, Math.min((now - last) / 1000, 0.25));
+      last = now;
+      acc += scrollSpeed * SCROLL_PX * dt;
+      const px = Math.trunc(acc);
+      if (px) { window.scrollBy(0, px); acc -= px; }
+      raf = requestAnimationFrame(step);
+    };
     raf = requestAnimationFrame(step);
   }
   function stopScroll() {
-    if (ugBtn) { ugBtn.click(); ugBtn = null; }
-    cancelAnimationFrame(raf); raf = 0;
+    if (!raf) return;
+    cancelAnimationFrame(raf);
+    raf = 0;
   }
 
   // ---------- play / pause ----------
@@ -239,11 +270,11 @@
     b.setAttribute('aria-label', state === 'idle' ? 'Play' : 'Pause');
   }
 
-  function stopAll() {
+  function stopAll(skipPause = false) {
     pendingPlay = false;
     if (count) { count.cancel(); count = null; }
-    if (state === 'playing') stopScroll();
-    if (state !== 'idle') cmd('pauseVideo');
+    stopScroll();
+    if (state !== 'idle' && !skipPause) cmd('pauseVideo');
     state = 'idle';
     setUi();
   }
@@ -260,6 +291,7 @@
     if (!ready) { pendingPlay = true; state = 'counting'; setUi(); return; }
     state = 'counting'; setUi();
     if (S.beats > 0 && !(await countIn(S.beats, S.bpm))) return;
+    ytState = -1;
     cmd('playVideo');
     state = 'playing'; setUi();
     if (S.autoscroll) startScroll();
@@ -268,7 +300,7 @@
   const toggle = () => (state === 'idle' ? startPlay() : stopAll());
 
   function replay() {
-    stopAll();
+    stopAll(S.beats === 0);
     if (sel < 0 && !tracks.some((t) => !bad.has(t.id))) return setStatus('No tracks to play');
     if (S.autoscroll) window.scrollTo(0, 0);
     if (ready) {
@@ -289,7 +321,15 @@
   $('speed').onchange = (e) => { S.speed = +e.target.value; cmd('setPlaybackRate', [S.speed]); save(); };
   $('beats').onchange = (e) => { S.beats = +e.target.value; save(); };
   $('bpm').onchange = (e) => { S.bpm = Math.min(240, Math.max(40, +e.target.value || DEFAULTS.bpm)); e.target.value = S.bpm; save(); };
-  $('auto').onchange = (e) => { S.autoscroll = e.target.checked; save(); };
+  $('auto').onchange = (e) => {
+    S.autoscroll = e.target.checked;
+    save();
+    if (state === 'playing') {
+      if (S.autoscroll) startScroll(); else stopScroll();
+    }
+  };
+  $('scroll-down').onclick = () => setScrollSpeed(scrollSpeed - 1);
+  $('scroll-up').onclick = () => setScrollSpeed(scrollSpeed + 1);
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -327,7 +367,8 @@
     if (location.href === lastHref) return;
     lastHref = location.href;
     stopAll();
-    tracks = []; sel = -1; ready = false; bad.clear();
+    setScrollSpeed(SCROLL_DEFAULT);
+    tracks = []; sel = -1; ready = false; ytState = -1; bad.clear();
     $('player').textContent = 'Pick a track';
     renderList();
     $('q').value = detectQuery();
@@ -342,6 +383,7 @@
     $('beats').value = String(S.beats);
     $('bpm').value = S.bpm;
     $('auto').checked = S.autoscroll;
+    setScrollSpeed(SCROLL_DEFAULT);
     panel.classList.toggle('collapsed', S.collapsed);
     $('collapse').textContent = S.collapsed ? '+' : '–';
     if (S.pos) Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
