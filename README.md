@@ -15,7 +15,7 @@ Chrome extension (Manifest V3). On an Ultimate Guitar tab page it adds a floatin
 
 ## Notes
 - Some videos block embedding; they are skipped automatically.
-- Auto-scroll scrolls the page directly (default speed `1`), can be toggled mid-song, stops if you pause inside the YouTube player, keeps your speed across Pause/Replay, and resets to `1` when a song ends or you switch tabs.
+- Auto-scroll scrolls the page directly (default speed `2`), can be toggled mid-song, stops if you pause inside the YouTube player, keeps your speed across Pause/Replay, and resets to `2` when a song ends or you switch tabs.
 - Tests: `node --test`
 
 ---
