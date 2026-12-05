@@ -172,7 +172,7 @@ function setup() {
 
     s.$('scroll-up').onclick();
     s.$('scroll-up').onclick();
-    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3');
 
     s.cmds.length = 0;
     s.$('replay').onclick();
@@ -188,7 +188,7 @@ function setup() {
     await s.flushTimers();
     assert.deepStrictEqual(s.cmds.slice(3).map((c) => c.func), ['playVideo']);
     assert.strictEqual(s.isScrolling(), true, 'should restart auto-scroll after count-in');
-    assert.strictEqual(s.$('scroll-speed').textContent, '5', 'should preserve scroll speed across replay');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3', 'should preserve scroll speed across replay');
   }
 
   // 2. When Auto-scroll is unchecked, replay does not scroll the page
@@ -241,9 +241,13 @@ function setup() {
   // 5. Scroll speed stepper clamping & sub-pixel accumulation
   {
     const s = setup();
-    assert.strictEqual(s.$('scroll-speed').textContent, '3');
-    assert.strictEqual(s.$('scroll-down').disabled, false);
+    assert.strictEqual(s.$('scroll-speed').textContent, '1');
+    assert.strictEqual(s.$('scroll-down').disabled, true);
     assert.strictEqual(s.$('scroll-up').disabled, false);
+
+    s.$('scroll-up').onclick();
+    assert.strictEqual(s.$('scroll-speed').textContent, '2');
+    assert.strictEqual(s.$('scroll-down').disabled, false);
 
     for (let i = 0; i < 5; i++) s.$('scroll-down').onclick();
     assert.strictEqual(s.$('scroll-speed').textContent, '1');
@@ -281,7 +285,7 @@ function setup() {
     await s.flushTimers();
 
     for (let i = 0; i < 3; i++) s.$('scroll-up').onclick();
-    assert.strictEqual(s.$('scroll-speed').textContent, '6');
+    assert.strictEqual(s.$('scroll-speed').textContent, '4');
 
     s.cmds.length = 0;
     s.msg({ event: 'infoDelivery', info: { playerState: 0 } });
@@ -289,20 +293,20 @@ function setup() {
     assert.strictEqual(s.isScrolling(), false);
     assert.strictEqual(s.$('play').textContent, '▶ Play');
     assert.strictEqual(s.cmds.some((c) => c.func === 'pauseVideo'), false);
-    assert.strictEqual(s.$('scroll-speed').textContent, '3');
+    assert.strictEqual(s.$('scroll-speed').textContent, '1');
 
     // Custom speed adjusted while idle is not clobbered by duplicate playerState 0
     s.$('scroll-up').onclick();
     s.$('scroll-up').onclick();
-    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3');
     s.msg({ event: 'onStateChange', info: 0 });
-    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3');
 
-    // Playing again and ending resets back to 3
+    // Playing again and ending resets back to 1
     s.$('play').onclick();
     await s.flushTimers();
     s.msg({ event: 'onStateChange', info: 0 });
-    assert.strictEqual(s.$('scroll-speed').textContent, '3');
+    assert.strictEqual(s.$('scroll-speed').textContent, '1');
   }
 
   // 7. Pause preserves scroll speed; SPA tab switch resets it
@@ -314,23 +318,23 @@ function setup() {
     await s.flushTimers();
 
     for (let i = 0; i < 3; i++) s.$('scroll-up').onclick();
-    assert.strictEqual(s.$('scroll-speed').textContent, '6');
+    assert.strictEqual(s.$('scroll-speed').textContent, '4');
 
     assert.strictEqual(s.key({ code: 'Space' }), true);
     assert.strictEqual(s.isScrolling(), false);
-    assert.strictEqual(s.$('scroll-speed').textContent, '6');
+    assert.strictEqual(s.$('scroll-speed').textContent, '4');
 
     assert.strictEqual(s.key({ code: 'Space' }), true);
     await s.flushTimers();
     assert.strictEqual(s.isScrolling(), true);
     s.scrollDeltas.length = 0;
-    s.stepFrame(100); // 6 * 10 * 0.1 = 6px
-    assert.deepStrictEqual(s.scrollDeltas, [[0, 6]]);
+    s.stepFrame(100); // 4 * 10 * 0.1 = 4px
+    assert.deepStrictEqual(s.scrollDeltas, [[0, 4]]);
 
     s.location.href = 'https://tabs.ultimate-guitar.com/tab/oasis/champagne-supernova-chords-12345';
     s.tickSpa();
     assert.strictEqual(s.isScrolling(), false);
-    assert.strictEqual(s.$('scroll-speed').textContent, '3');
+    assert.strictEqual(s.$('scroll-speed').textContent, '1');
   }
 
   // 8. YouTube iframe pause stops autoscroll without resetting speed, does not cancel count-in, and beats=0 replay skips leading pauseVideo
@@ -343,13 +347,13 @@ function setup() {
 
     s.$('scroll-up').onclick();
     s.$('scroll-up').onclick();
-    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3');
 
     s.cmds.length = 0;
     s.msg({ event: 'onStateChange', info: 2 });
     assert.strictEqual(s.isScrolling(), false);
     assert.strictEqual(s.$('play').textContent, '▶ Play');
-    assert.strictEqual(s.$('scroll-speed').textContent, '5');
+    assert.strictEqual(s.$('scroll-speed').textContent, '3');
     assert.strictEqual(s.cmds.some((c) => c.func === 'pauseVideo'), false);
 
     // During count-in, playerState 2 does not cancel count-in

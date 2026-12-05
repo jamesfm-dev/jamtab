@@ -3,7 +3,7 @@
 
   const YT = 'https://www.youtube.com';
   const DEFAULTS = { bpm: 100, beats: 4, volume: 80, speed: 1, autoscroll: true, pos: null, collapsed: false };
-  const SCROLL_MIN = 1, SCROLL_MAX = 10, SCROLL_DEFAULT = 3, SCROLL_PX = 10;
+  const SCROLL_MIN = 1, SCROLL_MAX = 10, SCROLL_DEFAULT = 1, SCROLL_PX = 10;
   let S = { ...DEFAULTS };
   let tracks = [];
   let sel = -1;
@@ -64,7 +64,7 @@
         <span>beats @</span><input type="number" id="bpm" min="40" max="240" aria-label="BPM"></div>
       <div class="row"><label style="flex:1"><input type="checkbox" id="auto"> Auto-scroll</label>
         <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
-        <span id="scroll-speed">3</span>
+        <span id="scroll-speed">1</span>
         <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div>
       <div class="status" id="status"></div>
       <div class="list" id="list"></div>
