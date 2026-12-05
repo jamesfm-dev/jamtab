@@ -34,10 +34,14 @@
   input[type=text], input[type=number], select { background: #11131a; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 4px; }
   input[type=number] { width: 60px; }
   input[type=range] { flex: 1; }
+  input[type=checkbox] { margin: 0; }
   button { background: #3a3f4b; color: #eee; border: 0; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
   button:hover:not(:disabled) { background: #4a5060; }
   button:disabled { opacity: .4; cursor: default; }
   #scroll-speed { min-width: 18px; text-align: center; }
+  .scroll-group { margin-left: auto; display: flex; align-items: center; gap: 4px; background: #262932; padding: 3px 6px; border-radius: 6px; }
+  .scroll-group label { margin-right: 2px; }
+  .scroll-group button { padding: 3px 8px; }
   #play { background: #1f8f4e; font-weight: 600; min-width: 90px; }
   .player { width: 248px; height: 140px; background: #000; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #888; overflow: hidden; }
   iframe { width: 100%; height: 100%; border: 0; }
@@ -64,11 +68,11 @@
       <div class="row"><span>Count-in</span>
         <select id="beats" aria-label="Count-in beats"><option value="0">off</option><option>2</option><option>4</option><option>8</option></select>
         <span>beats @</span><input type="number" id="bpm" min="40" max="240" aria-label="BPM"></div>
-      <div class="row"><label><input type="checkbox" id="auto"> Auto-scroll</label>
-        <label style="flex:1" title="Loop track (L)"><input type="checkbox" id="loop"> Loop</label>
-        <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
-        <span id="scroll-speed">2</span>
-        <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div>
+      <div class="row"><label title="Loop track (L)"><input type="checkbox" id="loop"> Loop</label>
+        <div class="scroll-group" role="group" aria-label="Auto-scroll"><label><input type="checkbox" id="auto"> Auto-scroll</label>
+          <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
+          <span id="scroll-speed">2</span>
+          <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div></div>
       <div class="status" id="status"></div>
       <div class="list" id="list"></div>
     </div>
