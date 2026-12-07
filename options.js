@@ -1,5 +1,6 @@
 (() => {
-  const { DEFAULTS, normalizeSettings, resolveTheme } = globalThis.JamTabSettings;
+  const { DEFAULTS, normalizeSettings, resolveTheme, formatSearchQuery } = globalThis.JamTabSettings;
+  const PREVIEW_SONG = { artist: 'Oasis', song: 'Wonderwall' };
   const $ = (id) => document.getElementById(id);
   const darkMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
   let S = { ...DEFAULTS };
@@ -21,8 +22,10 @@
     for (const r of document.querySelectorAll('input[name="theme"]')) {
       r.checked = r.value === S.theme;
     }
-    $('searchSuffix').value = S.searchSuffix;
-    $('searchPreview').textContent = `Preview: "${`Oasis Wonderwall ${S.searchSuffix}`.replace(/\s+/g, ' ').trim()}"`;
+    const formulaEl = $('searchFormula');
+    if (formulaEl.value !== S.searchFormula) formulaEl.value = S.searchFormula;
+    const preview = formatSearchQuery(S.searchFormula, PREVIEW_SONG);
+    $('searchPreview').textContent = preview ? `Preview: "${preview}"` : 'Preview: (empty)';
     $('autoSearch').checked = S.autoSearch;
     $('volume').value = S.volume;
     $('volumeVal').textContent = `${S.volume}%`;
@@ -56,7 +59,30 @@
   for (const r of document.querySelectorAll('input[name="theme"]')) {
     r.addEventListener('change', () => { if (r.checked) savePatch({ theme: r.value }); });
   }
-  $('searchSuffix').addEventListener('input', (e) => savePatch({ searchSuffix: e.target.value }));
+  let formulaTouched = false;
+  const formulaEl = $('searchFormula');
+  formulaEl.addEventListener('focus', () => { formulaTouched = true; });
+  formulaEl.addEventListener('input', (e) => savePatch({ searchFormula: e.target.value }));
+  for (const chip of document.querySelectorAll('[data-token]')) {
+    chip.addEventListener('click', () => {
+      const token = chip.dataset.token;
+      const val = formulaEl.value;
+      const hasPos = formulaTouched && typeof formulaEl.selectionStart === 'number';
+      const start = hasPos ? formulaEl.selectionStart : val.length;
+      const end = hasPos && typeof formulaEl.selectionEnd === 'number' ? formulaEl.selectionEnd : start;
+      const before = val.slice(0, start);
+      const after = val.slice(end);
+      const prefix = before && !/\s$/.test(before) ? ' ' : '';
+      const suffix = after && !/^\s/.test(after) ? ' ' : '';
+      const next = before + prefix + token + suffix + after;
+      const caret = before.length + prefix.length + token.length;
+      formulaEl.value = next;
+      formulaTouched = true;
+      if (typeof formulaEl.focus === 'function') formulaEl.focus();
+      if (typeof formulaEl.setSelectionRange === 'function') formulaEl.setSelectionRange(caret, caret);
+      savePatch({ searchFormula: next });
+    });
+  }
   $('autoSearch').addEventListener('change', (e) => savePatch({ autoSearch: e.target.checked }));
   $('volume').addEventListener('input', (e) => savePatch({ volume: +e.target.value }));
   $('speed').addEventListener('change', (e) => savePatch({ speed: +e.target.value }));

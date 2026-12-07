@@ -2,7 +2,7 @@
   if (document.getElementById('jamtab-host')) return;
 
   const YT = 'https://www.youtube.com';
-  const { DEFAULTS, normalizeSettings, resolveTheme } = globalThis.JamTabSettings;
+  const { DEFAULTS, normalizeSettings, resolveTheme, formatSearchQuery } = globalThis.JamTabSettings;
   const SCROLL_SPEEDS = [3, 5, 8, 12, 17, 23, 30, 40, 52, 65];
   const SCROLL_MIN = 1, SCROLL_MAX = SCROLL_SPEEDS.length;
   let S = { ...DEFAULTS };
@@ -133,7 +133,7 @@
       if (m) { song = m[1]; artist = m[2]; }
     }
     if (!artist && !song) song = (document.querySelector('h1') || {}).textContent || '';
-    return `${artist} ${song} ${S.searchSuffix}`.replace(/\s+/g, ' ').trim();
+    return formatSearchQuery(S.searchFormula, { artist, song });
   }
 
   function refreshQuery() {
@@ -465,7 +465,7 @@
         if (S.autoscroll) startScroll(); else stopScroll();
       }
       if (S.scrollSpeed !== prev.scrollSpeed) setScrollSpeed(S.scrollSpeed);
-      if (S.searchSuffix !== prev.searchSuffix && $('q').value === lastDetectedQuery) refreshQuery();
+      if (S.searchFormula !== prev.searchFormula && $('q').value === lastDetectedQuery) refreshQuery();
     });
   }
 

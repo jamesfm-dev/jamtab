@@ -210,18 +210,27 @@ function setupOptions(stored = {}, opts = {}) {
   }
 
   for (const id of [
-    'version', 'aboutVersion', 'saved', 'searchSuffix', 'searchPreview', 'autoSearch',
+    'version', 'aboutVersion', 'saved', 'searchFormula', 'searchPreview', 'autoSearch',
     'volume', 'volumeVal', 'speed', 'autoscroll', 'scrollSpeed', 'scrollSpeedVal',
     'beats', 'bpm', 'countInSound', 'countInVolume', 'countInVolumeVal', 'countInVolumeRow',
     'countInOverlay', 'shortcuts', 'shortcutsList', 'resetPos', 'resetAll',
   ]) makeOptEl(id);
 
+  Object.assign(els.get('searchFormula'), {
+    selectionStart: 0,
+    selectionEnd: 0,
+    focused: false,
+    focus() { this.focused = true; },
+    setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e; },
+  });
+
   const themeRadios = ['system', 'light', 'dark'].map((v) => makeOptEl(`theme-${v}`, { value: v }));
+  const tokenChips = ['{artist}', '{song}'].map((t, i) => makeOptEl(`chip-${i}`, { dataset: { token: t } }));
   const docEl = { dataset: {} };
 
   const ctx = {
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.3.0' }) },
+      runtime: { getManifest: () => ({ version: '1.4.0' }) },
       storage: {
         local: {
           get: (_, cb) => cb({ jamtab: stored }),
@@ -233,7 +242,11 @@ function setupOptions(stored = {}, opts = {}) {
     document: {
       documentElement: docEl,
       getElementById: (id) => els.get(id) || null,
-      querySelectorAll: (sel) => (sel === 'input[name="theme"]' ? themeRadios : []),
+      querySelectorAll: (sel) => {
+        if (sel === 'input[name="theme"]') return themeRadios;
+        if (sel === '[data-token]') return tokenChips;
+        return [];
+      },
     },
     window: {
       confirm: (msg) => { confirms.push(msg); return confirmResult; },
@@ -250,6 +263,7 @@ function setupOptions(stored = {}, opts = {}) {
   return {
     $: (id) => els.get(id),
     themeRadios,
+    tokenChips,
     docEl,
     saves,
     confirms,
@@ -259,20 +273,21 @@ function setupOptions(stored = {}, opts = {}) {
 }
 
 (async () => {
-  // 1. settings.js: normalization, clamping, empty searchSuffix, invalid values, resolveTheme
+  // 1. settings.js: normalization, clamping, searchFormula/migration, formatSearchQuery, resolveTheme
   {
     const ctx = {};
     vm.createContext(ctx);
     vm.runInContext(read('settings.js'), ctx);
-    const { DEFAULTS, normalizeSettings, resolveTheme } = ctx.JamTabSettings;
+    const { DEFAULTS, normalizeSettings, resolveTheme, formatSearchQuery } = ctx.JamTabSettings;
 
     const plain = (v) => JSON.parse(JSON.stringify(v));
     assert.deepStrictEqual(plain(normalizeSettings(null)), plain(DEFAULTS));
     assert.deepStrictEqual(plain(normalizeSettings('bad')), plain(DEFAULTS));
+    assert.strictEqual(DEFAULTS.searchFormula, '{artist} {song} guitar backing track');
 
     const custom = normalizeSettings({
       theme: 'bogus',
-      searchSuffix: '',
+      searchFormula: '',
       autoSearch: false,
       volume: 150,
       speed: 2.0,
@@ -288,7 +303,7 @@ function setupOptions(stored = {}, opts = {}) {
       collapsed: true,
     });
     assert.strictEqual(custom.theme, 'system');
-    assert.strictEqual(custom.searchSuffix, '');
+    assert.strictEqual(custom.searchFormula, '');
     assert.strictEqual(custom.autoSearch, false);
     assert.strictEqual(custom.volume, 100);
     assert.strictEqual(custom.speed, 1);
@@ -302,6 +317,41 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(custom.shortcuts, false);
     assert.strictEqual(custom.pos, null);
     assert.strictEqual(custom.collapsed, true);
+
+    assert.strictEqual(normalizeSettings({ searchFormula: 123 }).searchFormula, DEFAULTS.searchFormula);
+    assert.strictEqual(normalizeSettings({ searchSuffix: '' }).searchFormula, '{artist} {song}');
+    assert.strictEqual(normalizeSettings({ searchSuffix: 'karaoke' }).searchFormula, '{artist} {song} karaoke');
+    assert.strictEqual(
+      normalizeSettings({ searchFormula: '{song} - {artist}', searchSuffix: 'karaoke' }).searchFormula,
+      '{song} - {artist}',
+    );
+
+    assert.strictEqual(
+      formatSearchQuery(DEFAULTS.searchFormula, { artist: 'Oasis', song: 'Wonderwall' }),
+      'Oasis Wonderwall guitar backing track',
+    );
+    assert.strictEqual(
+      formatSearchQuery('backing track {song} - {artist} acoustic', { artist: 'Oasis', song: 'Wonderwall' }),
+      'backing track Wonderwall - Oasis acoustic',
+    );
+    assert.strictEqual(
+      formatSearchQuery('{SONG} by {Artist}', { artist: 'Oasis', song: 'Wonderwall' }),
+      'Wonderwall by Oasis',
+    );
+    assert.strictEqual(
+      formatSearchQuery('{artist} {song}', { artist: 'Ke$ha', song: 'TiK ToK $&' }),
+      'Ke$ha TiK ToK $&',
+    );
+    assert.strictEqual(
+      formatSearchQuery('{artist} {song}', { artist: '{song}', song: 'Wonderwall' }),
+      '{song} Wonderwall',
+    );
+    assert.strictEqual(
+      formatSearchQuery('{artist} {song} guitar', { artist: '', song: 'Wonderwall' }),
+      'Wonderwall guitar',
+    );
+    assert.strictEqual(formatSearchQuery('   ', { artist: 'Oasis', song: 'Wonderwall' }), '');
+    assert.strictEqual(formatSearchQuery('blues jam in Am', { artist: 'Oasis', song: 'Wonderwall' }), 'blues jam in Am');
 
     assert.deepStrictEqual(JSON.parse(JSON.stringify(normalizeSettings({ pos: { x: 10, y: 20 } }).pos)), { x: 10, y: 20 });
     assert.strictEqual(resolveTheme('system', true), 'dark');
@@ -348,10 +398,10 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(s.$('panel').classList.contains('light'), false);
   }
 
-  // 4. content.js: searchSuffix (including empty) and autoSearch: false
+  // 4. content.js: searchFormula, legacy searchSuffix migration, empty query, live sync, and autoSearch: false
   {
-    const s = setupContent({ searchSuffix: '', autoSearch: false });
-    assert.strictEqual(s.$('q').value, 'Oasis Wonderwall');
+    const s = setupContent({ searchFormula: 'backing track {song} - {artist}', autoSearch: false });
+    assert.strictEqual(s.$('q').value, 'backing track Wonderwall - Oasis');
     assert.strictEqual(s.sentMsgs.some((m) => m.type === 'search'), false);
 
     s.location.href = 'https://tabs.ultimate-guitar.com/tab/oasis/live-forever-chords-99999';
@@ -360,6 +410,25 @@ function setupOptions(stored = {}, opts = {}) {
 
     s.$('settings').onclick();
     assert.deepStrictEqual(JSON.parse(JSON.stringify(s.sentMsgs)), [{ type: 'openOptions' }]);
+
+    // Legacy searchSuffix migrates automatically
+    const migrated = setupContent({ searchSuffix: '', autoSearch: false });
+    assert.strictEqual(migrated.$('q').value, 'Oasis Wonderwall');
+
+    // Empty searchFormula skips autoSearch
+    const empty = setupContent({ searchFormula: '', autoSearch: true });
+    assert.strictEqual(empty.$('q').value, '');
+    assert.strictEqual(empty.sentMsgs.some((m) => m.type === 'search'), false);
+
+    // Live storage.onChanged updates untouched query, but preserves user-edited query
+    const live = setupContent({ autoSearch: false });
+    assert.strictEqual(live.$('q').value, 'Oasis Wonderwall guitar backing track');
+    live.emitStorage({ searchFormula: '{song} by {artist}', autoSearch: false });
+    assert.strictEqual(live.$('q').value, 'Wonderwall by Oasis');
+
+    live.$('q').value = 'my manual query';
+    live.emitStorage({ searchFormula: '{artist} only', autoSearch: false });
+    assert.strictEqual(live.$('q').value, 'my manual query');
   }
 
   // 5. content.js: custom default scrollSpeed & storage.onChanged preservation vs update
@@ -423,21 +492,60 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(s.$('panel').classList.contains('collapsed'), false);
   }
 
-  // 8. options.js: renders version/settings, preserves pos/collapsed, resetPos, resetAll, live sync
+  // 8. options.js: renders version/settings, searchFormula & chips, preserves pos/collapsed, resetPos, resetAll, live sync
   {
     const o = setupOptions({
       theme: 'light',
-      searchSuffix: 'karaoke',
+      searchFormula: 'karaoke {song} - {artist}',
       countInSound: false,
       pos: { x: 42, y: 84 },
       collapsed: true,
     });
-    assert.strictEqual(o.$('version').textContent, 'v1.3.0');
-    assert.strictEqual(o.$('aboutVersion').textContent, '(v1.3.0)');
+    assert.strictEqual(o.$('version').textContent, 'v1.4.0');
+    assert.strictEqual(o.$('aboutVersion').textContent, '(v1.4.0)');
     assert.strictEqual(o.docEl.dataset.theme, 'light');
-    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "Oasis Wonderwall karaoke"');
+    assert.strictEqual(o.$('searchFormula').value, 'karaoke {song} - {artist}');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "karaoke Wonderwall - Oasis"');
     assert.strictEqual(o.$('countInVolume').disabled, true);
     assert.strictEqual(o.themeRadios.find((r) => r.value === 'light').checked, true);
+
+    // Typing in searchFormula saves and updates preview (including empty)
+    o.$('searchFormula').value = '';
+    o.$('searchFormula').dispatch('input');
+    assert.strictEqual(o.saves.at(-1).jamtab.searchFormula, '');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: (empty)');
+
+    o.$('searchFormula').value = 'karaoke';
+    o.$('searchFormula').dispatch('input');
+    assert.strictEqual(o.saves.at(-1).jamtab.searchFormula, 'karaoke');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "karaoke"');
+
+    // Clicking a token chip before focusing appends with smart spacing
+    const [artistChip, songChip] = o.tokenChips;
+    songChip.dispatch('click');
+    assert.strictEqual(o.$('searchFormula').value, 'karaoke {song}');
+    assert.strictEqual(o.$('searchFormula').focused, true);
+    assert.strictEqual(o.$('searchFormula').selectionStart, 14);
+    assert.strictEqual(o.$('searchFormula').selectionEnd, 14);
+    assert.strictEqual(o.saves.at(-1).jamtab.searchFormula, 'karaoke {song}');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "karaoke Wonderwall"');
+
+    // Clicking a token chip with cursor at start inserts prefix with trailing space
+    o.$('searchFormula').value = '{artist} {song}';
+    o.$('searchFormula').dispatch('focus');
+    o.$('searchFormula').setSelectionRange(0, 0);
+    songChip.dispatch('click');
+    assert.strictEqual(o.$('searchFormula').value, '{song} {artist} {song}');
+    assert.strictEqual(o.$('searchFormula').selectionStart, 6);
+    assert.strictEqual(o.saves.at(-1).jamtab.searchFormula, '{song} {artist} {song}');
+
+    // Replacing a selected range replaces without extra spaces
+    o.$('searchFormula').value = 'prefix {song}';
+    o.$('searchFormula').dispatch('focus');
+    o.$('searchFormula').setSelectionRange(0, 6);
+    artistChip.dispatch('click');
+    assert.strictEqual(o.$('searchFormula').value, '{artist} {song}');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "Oasis Wonderwall"');
 
     // Changing volume preserves pos & collapsed
     o.$('volume').value = '55';
@@ -463,12 +571,14 @@ function setupOptions(stored = {}, opts = {}) {
     o.setConfirmResult(true);
     o.$('resetAll').dispatch('click');
     assert.strictEqual(o.saves.at(-1).jamtab.theme, 'system');
-    assert.strictEqual(o.saves.at(-1).jamtab.searchSuffix, 'guitar backing track');
+    assert.strictEqual(o.saves.at(-1).jamtab.searchFormula, '{artist} {song} guitar backing track');
     assert.strictEqual(o.saves.at(-1).jamtab.volume, 80);
 
-    // Live storage.onChanged updates UI
-    o.emitStorage({ theme: 'dark', countInSound: true, countInVolume: 65 });
+    // Live storage.onChanged updates UI including searchFormula & preview
+    o.emitStorage({ theme: 'dark', searchFormula: '{song} {artist} acoustic', countInSound: true, countInVolume: 65 });
     assert.strictEqual(o.docEl.dataset.theme, 'dark');
+    assert.strictEqual(o.$('searchFormula').value, '{song} {artist} acoustic');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "Wonderwall Oasis acoustic"');
     assert.strictEqual(o.$('countInVolume').disabled, false);
     assert.strictEqual(o.$('countInVolumeVal').textContent, '65%');
   }

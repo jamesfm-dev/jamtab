@@ -4,7 +4,7 @@
   const THEMES = ['system', 'dark', 'light'];
   const DEFAULTS = {
     theme: 'system',
-    searchSuffix: 'guitar backing track',
+    searchFormula: '{artist} {song} guitar backing track',
     autoSearch: true,
     volume: 80,
     speed: 1,
@@ -29,7 +29,11 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     const out = { ...DEFAULTS };
     out.theme = THEMES.includes(r.theme) ? r.theme : DEFAULTS.theme;
-    out.searchSuffix = typeof r.searchSuffix === 'string' ? r.searchSuffix : DEFAULTS.searchSuffix;
+    out.searchFormula = typeof r.searchFormula === 'string'
+      ? r.searchFormula
+      : (typeof r.searchSuffix === 'string'
+        ? `{artist} {song} ${r.searchSuffix}`.replace(/\s+/g, ' ').trim()
+        : DEFAULTS.searchFormula);
     for (const k of ['autoSearch', 'autoscroll', 'countInSound', 'countInOverlay', 'shortcuts', 'collapsed']) {
       out[k] = typeof r[k] === 'boolean' ? r[k] : DEFAULTS[k];
     }
@@ -50,5 +54,14 @@
     return prefersDark ? 'dark' : 'light';
   }
 
-  globalThis.JamTabSettings = { DEFAULTS, SPEEDS, BEATS, THEMES, normalizeSettings, resolveTheme };
+  function formatSearchQuery(formula, vars = {}) {
+    const tpl = typeof formula === 'string' ? formula : DEFAULTS.searchFormula;
+    const map = { artist: String(vars.artist || ''), song: String(vars.song || '') };
+    return tpl
+      .replace(/\{(artist|song)\}/gi, (_, k) => map[k.toLowerCase()])
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  globalThis.JamTabSettings = { DEFAULTS, SPEEDS, BEATS, THEMES, normalizeSettings, resolveTheme, formatSearchQuery };
 })();

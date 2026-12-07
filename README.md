@@ -15,7 +15,7 @@ Chrome extension (Manifest V3). On an Ultimate Guitar tab page it adds a floatin
 
 ## Settings
 - **Appearance**: Switch between System, Light, and Dark themes (synced live across the settings page and floating panel).
-- **Search**: Customize the default search suffix (`guitar backing track`) and toggle auto-search on tab load.
+- **Search**: Customize the default search formula (default `{artist} {song} guitar backing track`) with `{artist}` and `{song}` placeholders, custom prefixes/suffixes, and live preview, and toggle auto-search on tab load.
 - **Playback & Auto-scroll defaults**: Set default volume, playback speed, auto-scroll on/off, and default auto-scroll speed (1–10).
 - **Count-in**: Set default beats and BPM, toggle the metronome click sound and adjust its volume, and toggle the full-screen countdown numbers.
 - **Keyboard shortcuts**: Enable or disable **Space**, **R**, and **L**, with a quick cheatsheet.

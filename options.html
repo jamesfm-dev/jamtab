@@ -31,8 +31,13 @@
     <section class="card">
       <h2>Search</h2>
       <div class="field stack">
-        <label for="searchSuffix">Default search suffix</label>
-        <input type="text" id="searchSuffix" placeholder="guitar backing track">
+        <label for="searchFormula">Default search formula</label>
+        <input type="text" id="searchFormula" placeholder="{artist} {song} guitar backing track">
+        <div class="tokens" role="group" aria-label="Insert placeholder">
+          <span class="tokens-label">Insert:</span>
+          <button type="button" class="chip" data-token="{artist}">{artist}</button>
+          <button type="button" class="chip" data-token="{song}">{song}</button>
+        </div>
         <p class="hint" id="searchPreview"></p>
       </div>
       <label class="check">
