@@ -117,6 +117,7 @@ function setup() {
   ctx.addEventListener = ctx.window.addEventListener;
 
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'settings.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), ctx);
 
   const $ = (id) => els.get(id);

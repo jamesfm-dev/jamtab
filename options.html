@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JamTab Settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <main class="page">
+    <header class="top">
+      <div>
+        <h1>🎸 JamTab <span class="badge" id="version"></span></h1>
+        <p class="subtitle">YouTube backing tracks &amp; count-in for Ultimate Guitar tabs</p>
+      </div>
+      <span class="saved" id="saved" role="status" aria-live="polite"></span>
+    </header>
+
+    <section class="card">
+      <h2>Appearance</h2>
+      <div class="field">
+        <span class="label">Theme</span>
+        <div class="segmented" role="radiogroup" aria-label="Theme">
+          <label><input type="radio" name="theme" value="system"><span>System</span></label>
+          <label><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Search</h2>
+      <div class="field stack">
+        <label for="searchSuffix">Default search suffix</label>
+        <input type="text" id="searchSuffix" placeholder="guitar backing track">
+        <p class="hint" id="searchPreview"></p>
+      </div>
+      <label class="check">
+        <input type="checkbox" id="autoSearch">
+        <span>Automatically search YouTube when opening a tab</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Playback &amp; Auto-scroll Defaults</h2>
+      <div class="field">
+        <label for="volume">Default volume</label>
+        <div class="control">
+          <input type="range" id="volume" min="0" max="100">
+          <span class="val" id="volumeVal">80%</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="speed">Default playback speed</label>
+        <select id="speed">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1">1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+        </select>
+      </div>
+      <label class="check">
+        <input type="checkbox" id="autoscroll">
+        <span>Enable auto-scroll by default</span>
+      </label>
+      <div class="field">
+        <label for="scrollSpeed">Default auto-scroll speed</label>
+        <div class="control">
+          <input type="range" id="scrollSpeed" min="1" max="10">
+          <span class="val" id="scrollSpeedVal">2</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Count-in</h2>
+      <div class="field">
+        <label for="beats">Default count-in beats</label>
+        <select id="beats">
+          <option value="0">Off</option>
+          <option value="2">2 beats</option>
+          <option value="4">4 beats</option>
+          <option value="8">8 beats</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="bpm">Default BPM</label>
+        <input type="number" id="bpm" min="40" max="240">
+      </div>
+      <label class="check">
+        <input type="checkbox" id="countInSound">
+        <span>Play metronome click sound during count-in</span>
+      </label>
+      <div class="field" id="countInVolumeRow">
+        <label for="countInVolume">Metronome click volume</label>
+        <div class="control">
+          <input type="range" id="countInVolume" min="0" max="100">
+          <span class="val" id="countInVolumeVal">40%</span>
+        </div>
+      </div>
+      <label class="check">
+        <input type="checkbox" id="countInOverlay">
+        <span>Show full-screen countdown numbers</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <h2>Keyboard Shortcuts</h2>
+      <label class="check">
+        <input type="checkbox" id="shortcuts">
+        <span>Enable keyboard shortcuts on Ultimate Guitar pages</span>
+      </label>
+      <ul class="shortcuts" id="shortcutsList">
+        <li><kbd>Space</kbd><span>Play / Pause</span></li>
+        <li><kbd>R</kbd><span>Replay from start</span></li>
+        <li><kbd>L</kbd><span>Toggle loop</span></li>
+      </ul>
+      <p class="hint">Shortcuts are ignored while typing in text boxes or dropdowns.</p>
+    </section>
+
+    <section class="card">
+      <h2>Reset</h2>
+      <div class="actions">
+        <button type="button" id="resetPos">Reset panel position</button>
+        <button type="button" id="resetAll" class="danger">Reset all settings</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>About</h2>
+      <dl class="about">
+        <div><dt>Extension</dt><dd>JamTab – UG Backing Tracks <span id="aboutVersion"></span></dd></div>
+        <div><dt>Author</dt><dd>James M (<a href="https://github.com/jamesfm-dev" target="_blank" rel="noopener noreferrer">@jamesfm-dev</a>)</dd></div>
+        <div><dt>Repository</dt><dd><a href="https://github.com/jamesfm-dev/jamtab" target="_blank" rel="noopener noreferrer">github.com/jamesfm-dev/jamtab</a></dd></div>
+        <div><dt>License</dt><dd><a href="https://github.com/jamesfm-dev/jamtab/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></dd></div>
+        <div><dt>Support</dt><dd><a href="https://github.com/jamesfm-dev/jamtab/issues" target="_blank" rel="noopener noreferrer">Report an issue on GitHub</a></dd></div>
+      </dl>
+      <p class="hint">Disclaimer: JamTab and its author are not associated with or affiliated with the Ultimate Guitar website.</p>
+    </section>
+  </main>
+  <script src="settings.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

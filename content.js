@@ -2,9 +2,9 @@
   if (document.getElementById('jamtab-host')) return;
 
   const YT = 'https://www.youtube.com';
-  const DEFAULTS = { bpm: 100, beats: 4, volume: 80, speed: 1, autoscroll: true, pos: null, collapsed: false };
+  const { DEFAULTS, normalizeSettings, resolveTheme } = globalThis.JamTabSettings;
   const SCROLL_SPEEDS = [3, 5, 8, 12, 17, 23, 30, 40, 52, 65];
-  const SCROLL_MIN = 1, SCROLL_MAX = SCROLL_SPEEDS.length, SCROLL_DEFAULT = 2;
+  const SCROLL_MIN = 1, SCROLL_MAX = SCROLL_SPEEDS.length;
   let S = { ...DEFAULTS };
   let tracks = [];
   let sel = -1;
@@ -14,43 +14,53 @@
   let count = null; // active count-in {cancel}
   const bad = new Set(); // video ids that can't be embedded
   let audioCtx = null;
-  let scrollSpeed = SCROLL_DEFAULT;
+  let scrollSpeed = S.scrollSpeed;
   let loop = false;
   let ytState = -1;
   let raf = 0;
   let listenTimer = 0;
   let lastHref = location.href;
+  let lastDetectedQuery = '';
 
   const CSS = `
   :host { all: initial; }
-  .panel { position: fixed; z-index: 2147483646; width: 280px; background: #1b1d23; color: #eee; font: 13px system-ui, sans-serif;
-    border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.5); overflow: hidden; }
-  .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: #2a2d36; cursor: move; user-select: none; touch-action: none; font-weight: 600; }
+  .panel { --bg: #1b1d23; --fg: #eee; --head-bg: #2a2d36; --surface: #262932; --input-bg: #11131a; --border: #444;
+    --btn-bg: #3a3f4b; --btn-hover: #4a5060; --sel-bg: #2d4f8f; --sel-fg: #fff; --muted: #aaa;
+    --shadow: 0 6px 24px rgba(0,0,0,.5); --panel-border: transparent;
+    position: fixed; z-index: 2147483646; width: 280px; background: var(--bg); color: var(--fg); font: 13px system-ui, sans-serif;
+    border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+  .panel.light { --bg: #f6f7f9; --fg: #1b1d23; --head-bg: #e5e8ef; --surface: #e9ecf2; --input-bg: #ffffff; --border: #c5cbd6;
+    --btn-bg: #dce0e8; --btn-hover: #cdd3df; --sel-bg: #2d5bd1; --sel-fg: #fff; --muted: #555b66;
+    --shadow: 0 6px 24px rgba(0,0,0,.18); --panel-border: #c5cbd6; }
+  .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: var(--head-bg); cursor: move; user-select: none; touch-action: none; font-weight: 600; }
+  .head-actions { display: flex; gap: 4px; align-items: center; }
   .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
   .panel.collapsed .body { display: none; }
   .row { display: flex; gap: 6px; align-items: center; }
   .row > input[type=text] { flex: 1; min-width: 0; }
   input, select, button { font: inherit; }
-  input[type=text], input[type=number], select { background: #11131a; color: #eee; border: 1px solid #444; border-radius: 4px; padding: 4px; }
+  input[type=text], input[type=number], select { background: var(--input-bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 4px; }
   input[type=number] { width: 60px; }
   input[type=range] { flex: 1; }
   input[type=checkbox] { margin: 0; }
-  button { background: #3a3f4b; color: #eee; border: 0; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
-  button:hover:not(:disabled) { background: #4a5060; }
+  button { background: var(--btn-bg); color: var(--fg); border: 0; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--btn-hover); }
   button:disabled { opacity: .4; cursor: default; }
   #scroll-speed { min-width: 18px; text-align: center; }
-  .scroll-group { margin-left: auto; display: flex; align-items: center; gap: 4px; background: #262932; padding: 3px 6px; border-radius: 6px; }
+  .scroll-group { margin-left: auto; display: flex; align-items: center; gap: 4px; background: var(--surface); padding: 3px 6px; border-radius: 6px; }
   .scroll-group label { margin-right: 2px; }
   .scroll-group button { padding: 3px 8px; }
-  #play { background: #1f8f4e; font-weight: 600; min-width: 90px; }
+  #play { background: #1f8f4e; color: #fff; font-weight: 600; min-width: 90px; }
+  #play:hover:not(:disabled) { background: #24a359; }
   .player { width: 248px; height: 140px; background: #000; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #888; overflow: hidden; }
   iframe { width: 100%; height: 100%; border: 0; }
   .list { max-height: 200px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
-  .list button { text-align: left; background: #262932; }
-  .list button.sel { background: #2d4f8f; }
+  .list button { text-align: left; background: var(--surface); }
+  .list button.sel { background: var(--sel-bg); color: var(--sel-fg); }
+  .list button.sel small { color: rgba(255,255,255,.85); }
   .list button.bad { opacity: .45; }
-  .list small { display: block; color: #aaa; }
-  .status { color: #aaa; font-size: 12px; min-height: 1em; }
+  .list small { display: block; color: var(--muted); }
+  .status { color: var(--muted); font-size: 12px; min-height: 1em; }
   label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
   .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font: 800 30vh system-ui, sans-serif;
     color: #fff; text-shadow: 0 0 30px #000, 0 0 8px #000; pointer-events: none; z-index: 2147483647; }
@@ -58,7 +68,7 @@
 
   const HTML = `
   <div class="panel" id="panel" style="right:16px;bottom:16px">
-    <div class="head" id="head"><span>🎸 JamTab</span><button id="collapse" aria-label="Collapse">–</button></div>
+    <div class="head" id="head"><span>🎸 JamTab</span><div class="head-actions"><button id="settings" aria-label="Settings" title="Settings">⚙</button><button id="collapse" aria-label="Collapse">–</button></div></div>
     <div class="body">
       <div class="row"><input type="text" id="q" aria-label="Search"><button id="search">Search</button></div>
       <div class="player" id="player">Pick a track</div>
@@ -95,6 +105,22 @@
   const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
   const setStatus = (t) => { $('status').textContent = t || ''; };
 
+  const darkMedia = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyTheme() {
+    panel.classList.toggle('light', resolveTheme(S.theme, darkMedia ? darkMedia.matches : true) === 'light');
+  }
+  if (darkMedia && typeof darkMedia.addEventListener === 'function') {
+    darkMedia.addEventListener('change', () => { if (S.theme === 'system') applyTheme(); });
+  }
+
+  function applyPosition() {
+    if (S.pos) {
+      Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
+    } else {
+      Object.assign(panel.style, { left: '', top: '', right: '16px', bottom: '16px' });
+    }
+  }
+
   // ---------- song detection ----------
   function detectQuery() {
     let artist = '', song = '';
@@ -107,7 +133,12 @@
       if (m) { song = m[1]; artist = m[2]; }
     }
     if (!artist && !song) song = (document.querySelector('h1') || {}).textContent || '';
-    return `${artist} ${song} guitar backing track`.replace(/\s+/g, ' ').trim();
+    return `${artist} ${song} ${S.searchSuffix}`.replace(/\s+/g, ' ').trim();
+  }
+
+  function refreshQuery() {
+    lastDetectedQuery = detectQuery();
+    $('q').value = lastDetectedQuery;
   }
 
   // ---------- search + list ----------
@@ -175,7 +206,7 @@
         replay(true);
       } else {
         stopAll(true);
-        setScrollSpeed(SCROLL_DEFAULT);
+        setScrollSpeed(S.scrollSpeed);
       }
     } else if (ps === 2 && state === 'playing') {
       stopAll(true);
@@ -216,7 +247,12 @@
   function countIn(beats, bpm) {
     return new Promise((resolve) => {
       const interval = 60 / bpm;
-      const t0 = audioCtx.currentTime + 0.1;
+      const playSound = S.countInSound && S.countInVolume > 0;
+      const showOverlay = S.countInOverlay;
+      const lead = 0.1;
+      const t0 = playSound ? audioCtx.currentTime + lead : 0;
+      const gain = S.countInVolume / 100;
+      const rampEnd = Math.max(0.0001, Math.min(0.001, gain / 10));
       const timers = [];
       const oscs = [];
       const overlay = $('overlay');
@@ -231,19 +267,25 @@
       };
       count = c;
       for (let i = 0; i < beats; i++) {
-        const at = t0 + i * interval;
-        const osc = audioCtx.createOscillator();
-        const g = audioCtx.createGain();
-        osc.type = 'square';
-        osc.frequency.value = i === 0 ? 1500 : 1000;
-        g.gain.setValueAtTime(0.4, at);
-        g.gain.exponentialRampToValueAtTime(0.001, at + 0.03);
-        osc.connect(g).connect(audioCtx.destination);
-        osc.start(at); osc.stop(at + 0.05);
-        oscs.push(osc);
-        timers.push(setTimeout(() => { overlay.textContent = String(beats - i); overlay.classList.add('on'); }, (at - audioCtx.currentTime) * 1000));
+        if (playSound) {
+          const at = t0 + i * interval;
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'square';
+          osc.frequency.value = i === 0 ? 1500 : 1000;
+          g.gain.setValueAtTime(gain, at);
+          g.gain.exponentialRampToValueAtTime(rampEnd, at + 0.03);
+          osc.connect(g).connect(audioCtx.destination);
+          osc.start(at); osc.stop(at + 0.05);
+          oscs.push(osc);
+        }
+        const delayMs = playSound ? (t0 + i * interval - audioCtx.currentTime) * 1000 : (lead + i * interval) * 1000;
+        if (showOverlay) {
+          timers.push(setTimeout(() => { overlay.textContent = String(beats - i); overlay.classList.add('on'); }, delayMs));
+        }
       }
-      timers.push(setTimeout(() => { overlay.classList.remove('on'); if (count === c) count = null; resolve(true); }, (t0 + beats * interval - audioCtx.currentTime) * 1000));
+      const endMs = playSound ? (t0 + beats * interval - audioCtx.currentTime) * 1000 : (lead + beats * interval) * 1000;
+      timers.push(setTimeout(() => { overlay.classList.remove('on'); if (count === c) count = null; resolve(true); }, endMs));
     });
   }
 
@@ -295,8 +337,10 @@
   }
 
   async function startPlay(fromEnd = false) {
-    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    audioCtx.resume();
+    if (S.beats > 0 && S.countInSound && S.countInVolume > 0) {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtx.resume();
+    }
     if (sel < 0) {
       const i = tracks.findIndex((t) => !bad.has(t.id));
       if (i < 0) return setStatus('No tracks to play');
@@ -331,6 +375,7 @@
   $('replay').onclick = () => replay();
   $('search').onclick = search;
   $('q').onkeydown = (e) => { if (e.key === 'Enter') search(); };
+  $('settings').onclick = () => chrome.runtime.sendMessage({ type: 'openOptions' });
   $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; save(); };
   $('vol').oninput = (e) => { S.volume = +e.target.value; cmd('setVolume', [S.volume]); save(); };
   $('speed').onchange = (e) => { S.speed = +e.target.value; cmd('setPlaybackRate', [S.speed]); save(); };
@@ -348,6 +393,7 @@
   $('scroll-up').onclick = () => setScrollSpeed(scrollSpeed + 1);
 
   window.addEventListener('keydown', (e) => {
+    if (!S.shortcuts) return;
     if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.composedPath()[0];
     if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
@@ -367,7 +413,7 @@
   // drag
   let drag = null;
   $('head').addEventListener('pointerdown', (e) => {
-    if (e.target.id === 'collapse') return;
+    if (e.target.id === 'collapse' || e.target.id === 'settings' || e.target.tagName === 'BUTTON') return;
     const r = panel.getBoundingClientRect();
     drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
     $('head').setPointerCapture(e.pointerId);
@@ -386,29 +432,50 @@
     if (location.href === lastHref) return;
     lastHref = location.href;
     stopAll();
-    setScrollSpeed(SCROLL_DEFAULT);
+    setScrollSpeed(S.scrollSpeed);
     setLoop(false);
     tracks = []; sel = -1; ready = false; ytState = -1; bad.clear();
     $('player').textContent = 'Pick a track';
     renderList();
-    $('q').value = detectQuery();
-    search();
+    refreshQuery();
+    if (S.autoSearch) search(); else setStatus('');
   }, 1000);
 
-  // ---------- init ----------
-  chrome.storage.local.get('jamtab', (r) => {
-    S = { ...DEFAULTS, ...(r && r.jamtab) };
+  function syncUiFromSettings() {
+    applyTheme();
     $('vol').value = S.volume;
     $('speed').value = String(S.speed);
     $('beats').value = String(S.beats);
     $('bpm').value = S.bpm;
     $('auto').checked = S.autoscroll;
-    setScrollSpeed(SCROLL_DEFAULT);
-    setLoop(false);
     panel.classList.toggle('collapsed', S.collapsed);
     $('collapse').textContent = S.collapsed ? '+' : '–';
-    if (S.pos) Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
-    $('q').value = detectQuery();
-    search();
+    applyPosition();
+  }
+
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'local' || !changes.jamtab) return;
+      const prev = S;
+      S = normalizeSettings(changes.jamtab.newValue);
+      syncUiFromSettings();
+      if (ready && S.volume !== prev.volume) cmd('setVolume', [S.volume]);
+      if (ready && S.speed !== prev.speed) cmd('setPlaybackRate', [S.speed]);
+      if (state === 'playing' && S.autoscroll !== prev.autoscroll) {
+        if (S.autoscroll) startScroll(); else stopScroll();
+      }
+      if (S.scrollSpeed !== prev.scrollSpeed) setScrollSpeed(S.scrollSpeed);
+      if (S.searchSuffix !== prev.searchSuffix && $('q').value === lastDetectedQuery) refreshQuery();
+    });
+  }
+
+  // ---------- init ----------
+  chrome.storage.local.get('jamtab', (r) => {
+    S = normalizeSettings(r && r.jamtab);
+    syncUiFromSettings();
+    setScrollSpeed(S.scrollSpeed);
+    setLoop(false);
+    refreshQuery();
+    if (S.autoSearch) search();
   });
 })();

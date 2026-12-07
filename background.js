@@ -28,7 +28,12 @@ function parseResults(html) {
 
 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (!msg || msg.type !== 'search') return;
+    if (!msg) return;
+    if (msg.type === 'openOptions') {
+      chrome.runtime.openOptionsPage();
+      return;
+    }
+    if (msg.type !== 'search') return;
     (async () => {
       try {
         const res = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(msg.query));
@@ -39,5 +44,11 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       }
     })();
     return true;
+  });
+}
+
+if (typeof chrome !== 'undefined' && chrome.action && chrome.action.onClicked) {
+  chrome.action.onClicked.addListener(() => {
+    chrome.runtime.openOptionsPage();
   });
 }

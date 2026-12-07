@@ -1,0 +1,477 @@
+const assert = require('assert');
+const vm = require('vm');
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.join(__dirname, '..');
+const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
+
+function makeClassList() {
+  const classes = new Set();
+  return {
+    toggle: (c, on) => (on === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (on ? classes.add(c) : classes.delete(c))),
+    add: (c) => classes.add(c),
+    remove: (c) => classes.delete(c),
+    contains: (c) => classes.has(c),
+  };
+}
+
+function setupContent(stored = {}, opts = {}) {
+  const els = new Map();
+  const winListeners = {};
+  const storageListeners = [];
+  const mediaListeners = [];
+  const sentMsgs = [];
+  const saves = [];
+  const oscCalls = [];
+  const gainCalls = [];
+  const timeouts = new Map();
+  const intervals = [];
+  let nextTimer = 1;
+  let prefersDark = opts.prefersDark !== undefined ? opts.prefersDark : true;
+
+  const root = { append() {}, getElementById: (id) => els.get(id) || null };
+
+  function makeEl(tag, id) {
+    const children = [];
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: id || '',
+      style: {},
+      textContent: '',
+      value: '',
+      checked: false,
+      disabled: false,
+      children,
+      classList: makeClassList(),
+      attachShadow: () => root,
+      setAttribute() {},
+      addEventListener() {},
+      append(...nodes) { children.push(...nodes); },
+      appendChild(n) { children.push(n); return n; },
+      querySelector(sel) {
+        if (sel === 'iframe') return children.find((c) => c.tagName === 'IFRAME') || null;
+        return null;
+      },
+      getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    };
+    if (tag === 'iframe') el.contentWindow = { postMessage() {} };
+    if (id) els.set(id, el);
+    return el;
+  }
+
+  const ctx = {
+    chrome: {
+      storage: {
+        local: {
+          get: (_, cb) => cb({ jamtab: stored }),
+          set: (v) => saves.push(v),
+        },
+        onChanged: { addListener: (fn) => storageListeners.push(fn) },
+      },
+      runtime: {
+        lastError: null,
+        sendMessage: (msg, cb) => {
+          sentMsgs.push(msg);
+          if (cb) cb({ ok: true, results: [{ id: 'IptBgUaXPMw', title: 'T1', duration: '3:00', channel: 'Ch' }] });
+        },
+      },
+    },
+    location: { href: 'https://tabs.ultimate-guitar.com/tab/oasis/wonderwall-chords-27596', origin: 'https://tabs.ultimate-guitar.com' },
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    setTimeout(fn) { const id = nextTimer++; timeouts.set(id, fn); return id; },
+    clearTimeout(id) { timeouts.delete(id); },
+    setInterval(fn) { intervals.push(fn); return nextTimer++; },
+    clearInterval() {},
+    document: {
+      title: 'Wonderwall Chords by Oasis @ Ultimate-Guitar.Com',
+      documentElement: makeEl('html'),
+      getElementById: () => null,
+      querySelector: () => null,
+      createElement(tag) {
+        const el = makeEl(tag);
+        if (tag === 'div') {
+          let html = '';
+          Object.defineProperty(el, 'innerHTML', {
+            get: () => html,
+            set(v) {
+              html = v;
+              for (const m of v.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) makeEl(m[1], m[2]);
+            },
+          });
+        }
+        return el;
+      },
+    },
+    window: null,
+  };
+
+  ctx.AudioContext = function AudioContext() {
+    return {
+      currentTime: 0,
+      destination: {},
+      resume() {},
+      createOscillator() {
+        const o = { type: '', frequency: { value: 0 }, connect: () => ({ connect() {} }), start(t) { oscCalls.push({ o, t }); }, stop() {} };
+        return o;
+      },
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: (v, t) => gainCalls.push({ v, t }),
+            exponentialRampToValueAtTime() {},
+          },
+          connect() {},
+        };
+      },
+    };
+  };
+
+  ctx.window = {
+    AudioContext: ctx.AudioContext,
+    innerWidth: 1280,
+    innerHeight: 800,
+    scrollTo() {},
+    scrollBy() {},
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    matchMedia: () => ({
+      get matches() { return prefersDark; },
+      addEventListener(type, fn) { if (type === 'change') mediaListeners.push(fn); },
+    }),
+  };
+  ctx.addEventListener = ctx.window.addEventListener;
+
+  vm.createContext(ctx);
+  vm.runInContext(read('settings.js'), ctx);
+  vm.runInContext(read('content.js'), ctx);
+
+  const $ = (id) => els.get(id);
+  const flushTimers = async () => {
+    while (timeouts.size) {
+      const batch = [...timeouts.entries()];
+      timeouts.clear();
+      for (const [, fn] of batch) fn();
+      await new Promise((r) => setImmediate(r));
+    }
+  };
+  const key = (props) => {
+    let prevented = false;
+    const ev = {
+      repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+      composedPath: () => [null],
+      preventDefault() { prevented = true; },
+      stopPropagation() {},
+      ...props,
+    };
+    for (const fn of winListeners.keydown || []) fn(ev);
+    return prevented;
+  };
+  const msg = (payload) => {
+    const f = $('player').querySelector('iframe');
+    for (const fn of winListeners.message || []) {
+      fn({ origin: 'https://www.youtube.com', source: f.contentWindow, data: JSON.stringify(payload) });
+    }
+  };
+
+  return {
+    $, sentMsgs, saves, oscCalls, gainCalls, flushTimers, key, msg,
+    location: ctx.location,
+    tickSpa: () => { for (const fn of intervals) fn(); },
+    emitStorage: (newValue, area = 'local') => { for (const fn of storageListeners) fn({ jamtab: { newValue } }, area); },
+    setSystemDark: (dark) => { prefersDark = dark; for (const fn of mediaListeners) fn({ matches: dark }); },
+  };
+}
+
+function setupOptions(stored = {}, opts = {}) {
+  const els = new Map();
+  const storageListeners = [];
+  const saves = [];
+  const confirms = [];
+  let confirmResult = opts.confirmResult !== undefined ? opts.confirmResult : true;
+  let prefersDark = opts.prefersDark !== undefined ? opts.prefersDark : true;
+
+  function makeOptEl(id, extra = {}) {
+    const listeners = {};
+    const el = {
+      id,
+      value: '',
+      checked: false,
+      disabled: false,
+      textContent: '',
+      classList: makeClassList(),
+      addEventListener(type, fn) { (listeners[type] ||= []).push(fn); },
+      dispatch(type, ev = {}) { for (const fn of listeners[type] || []) fn({ target: el, ...ev }); },
+      ...extra,
+    };
+    els.set(id, el);
+    return el;
+  }
+
+  for (const id of [
+    'version', 'aboutVersion', 'saved', 'searchSuffix', 'searchPreview', 'autoSearch',
+    'volume', 'volumeVal', 'speed', 'autoscroll', 'scrollSpeed', 'scrollSpeedVal',
+    'beats', 'bpm', 'countInSound', 'countInVolume', 'countInVolumeVal', 'countInVolumeRow',
+    'countInOverlay', 'shortcuts', 'shortcutsList', 'resetPos', 'resetAll',
+  ]) makeOptEl(id);
+
+  const themeRadios = ['system', 'light', 'dark'].map((v) => makeOptEl(`theme-${v}`, { value: v }));
+  const docEl = { dataset: {} };
+
+  const ctx = {
+    chrome: {
+      runtime: { getManifest: () => ({ version: '1.3.0' }) },
+      storage: {
+        local: {
+          get: (_, cb) => cb({ jamtab: stored }),
+          set: (v) => saves.push(v),
+        },
+        onChanged: { addListener: (fn) => storageListeners.push(fn) },
+      },
+    },
+    document: {
+      documentElement: docEl,
+      getElementById: (id) => els.get(id) || null,
+      querySelectorAll: (sel) => (sel === 'input[name="theme"]' ? themeRadios : []),
+    },
+    window: {
+      confirm: (msg) => { confirms.push(msg); return confirmResult; },
+      matchMedia: () => ({ get matches() { return prefersDark; }, addEventListener() {} }),
+    },
+    setTimeout,
+    clearTimeout,
+  };
+
+  vm.createContext(ctx);
+  vm.runInContext(read('settings.js'), ctx);
+  vm.runInContext(read('options.js'), ctx);
+
+  return {
+    $: (id) => els.get(id),
+    themeRadios,
+    docEl,
+    saves,
+    confirms,
+    setConfirmResult: (v) => { confirmResult = v; },
+    emitStorage: (newValue, area = 'local') => { for (const fn of storageListeners) fn({ jamtab: { newValue } }, area); },
+  };
+}
+
+(async () => {
+  // 1. settings.js: normalization, clamping, empty searchSuffix, invalid values, resolveTheme
+  {
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(read('settings.js'), ctx);
+    const { DEFAULTS, normalizeSettings, resolveTheme } = ctx.JamTabSettings;
+
+    const plain = (v) => JSON.parse(JSON.stringify(v));
+    assert.deepStrictEqual(plain(normalizeSettings(null)), plain(DEFAULTS));
+    assert.deepStrictEqual(plain(normalizeSettings('bad')), plain(DEFAULTS));
+
+    const custom = normalizeSettings({
+      theme: 'bogus',
+      searchSuffix: '',
+      autoSearch: false,
+      volume: 150,
+      speed: 2.0,
+      autoscroll: 'yes',
+      scrollSpeed: null,
+      beats: 3,
+      bpm: 10,
+      countInSound: false,
+      countInVolume: -5,
+      countInOverlay: false,
+      shortcuts: false,
+      pos: { x: 120, y: NaN },
+      collapsed: true,
+    });
+    assert.strictEqual(custom.theme, 'system');
+    assert.strictEqual(custom.searchSuffix, '');
+    assert.strictEqual(custom.autoSearch, false);
+    assert.strictEqual(custom.volume, 100);
+    assert.strictEqual(custom.speed, 1);
+    assert.strictEqual(custom.autoscroll, true);
+    assert.strictEqual(custom.scrollSpeed, 2);
+    assert.strictEqual(custom.beats, 4);
+    assert.strictEqual(custom.bpm, 40);
+    assert.strictEqual(custom.countInSound, false);
+    assert.strictEqual(custom.countInVolume, 0);
+    assert.strictEqual(custom.countInOverlay, false);
+    assert.strictEqual(custom.shortcuts, false);
+    assert.strictEqual(custom.pos, null);
+    assert.strictEqual(custom.collapsed, true);
+
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(normalizeSettings({ pos: { x: 10, y: 20 } }).pos)), { x: 10, y: 20 });
+    assert.strictEqual(resolveTheme('system', true), 'dark');
+    assert.strictEqual(resolveTheme('system', false), 'light');
+    assert.strictEqual(resolveTheme('light', true), 'light');
+    assert.strictEqual(resolveTheme('dark', false), 'dark');
+  }
+
+  // 2. background.js: openOptions message and toolbar action click
+  {
+    let opened = 0;
+    let onMsg = null;
+    let onClick = null;
+    const ctx = {
+      chrome: {
+        runtime: {
+          openOptionsPage: () => { opened++; },
+          onMessage: { addListener: (fn) => { onMsg = fn; } },
+        },
+        action: { onClicked: { addListener: (fn) => { onClick = fn; } } },
+      },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(read('background.js'), ctx);
+
+    assert.strictEqual(onMsg({ type: 'openOptions' }, {}, () => {}), undefined);
+    assert.strictEqual(opened, 1);
+    onClick();
+    assert.strictEqual(opened, 2);
+  }
+
+  // 3. content.js: theme resolution, live OS change, and storage.onChanged sync
+  {
+    const s = setupContent({ theme: 'system' }, { prefersDark: false });
+    assert.strictEqual(s.$('panel').classList.contains('light'), true);
+
+    s.setSystemDark(true);
+    assert.strictEqual(s.$('panel').classList.contains('light'), false);
+
+    s.emitStorage({ theme: 'light' });
+    assert.strictEqual(s.$('panel').classList.contains('light'), true);
+
+    s.emitStorage({ theme: 'dark' });
+    assert.strictEqual(s.$('panel').classList.contains('light'), false);
+  }
+
+  // 4. content.js: searchSuffix (including empty) and autoSearch: false
+  {
+    const s = setupContent({ searchSuffix: '', autoSearch: false });
+    assert.strictEqual(s.$('q').value, 'Oasis Wonderwall');
+    assert.strictEqual(s.sentMsgs.some((m) => m.type === 'search'), false);
+
+    s.location.href = 'https://tabs.ultimate-guitar.com/tab/oasis/live-forever-chords-99999';
+    s.tickSpa();
+    assert.strictEqual(s.sentMsgs.some((m) => m.type === 'search'), false);
+
+    s.$('settings').onclick();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(s.sentMsgs)), [{ type: 'openOptions' }]);
+  }
+
+  // 5. content.js: custom default scrollSpeed & storage.onChanged preservation vs update
+  {
+    const s = setupContent({ scrollSpeed: 6 });
+    assert.strictEqual(s.$('scroll-speed').textContent, '6');
+
+    s.$('scroll-up').onclick();
+    assert.strictEqual(s.$('scroll-speed').textContent, '7');
+
+    // Unrelated settings change keeps session scrollSpeed
+    s.emitStorage({ scrollSpeed: 6, theme: 'light' });
+    assert.strictEqual(s.$('scroll-speed').textContent, '7');
+
+    // Track end resets to configured default (6)
+    s.$('list').children[0].onclick();
+    s.msg({ event: 'onReady' });
+    s.$('play').onclick();
+    await s.flushTimers();
+    s.msg({ event: 'onStateChange', info: 0 });
+    assert.strictEqual(s.$('scroll-speed').textContent, '6');
+
+    // Updating scrollSpeed in settings updates panel live
+    s.emitStorage({ scrollSpeed: 4 });
+    assert.strictEqual(s.$('scroll-speed').textContent, '4');
+  }
+
+  // 6. content.js: count-in sound/volume/overlay & shortcuts toggle
+  {
+    const silent = setupContent({ beats: 2, bpm: 240, countInSound: false, countInOverlay: false });
+    silent.$('list').children[0].onclick();
+    silent.msg({ event: 'onReady' });
+    silent.$('play').onclick();
+    await silent.flushTimers();
+    assert.strictEqual(silent.oscCalls.length, 0);
+    assert.strictEqual(silent.$('overlay').textContent, '');
+
+    const customVol = setupContent({ beats: 2, bpm: 240, countInSound: true, countInVolume: 75 });
+    customVol.$('list').children[0].onclick();
+    customVol.msg({ event: 'onReady' });
+    customVol.$('play').onclick();
+    await customVol.flushTimers();
+    assert.strictEqual(customVol.oscCalls.length, 2);
+    assert.strictEqual(customVol.gainCalls[0].v, 0.75);
+
+    const noKeys = setupContent({ shortcuts: false });
+    assert.strictEqual(noKeys.key({ code: 'Space' }), false);
+    assert.strictEqual(noKeys.key({ key: 'r' }), false);
+    assert.strictEqual(noKeys.key({ key: 'l' }), false);
+  }
+
+  // 7. content.js: pos reset via storage.onChanged
+  {
+    const s = setupContent({ pos: { x: 100, y: 80 }, collapsed: true });
+    assert.strictEqual(s.$('panel').style.left, '100px');
+    assert.strictEqual(s.$('panel').classList.contains('collapsed'), true);
+
+    s.emitStorage({ pos: null, collapsed: false });
+    assert.strictEqual(s.$('panel').style.right, '16px');
+    assert.strictEqual(s.$('panel').style.bottom, '16px');
+    assert.strictEqual(s.$('panel').classList.contains('collapsed'), false);
+  }
+
+  // 8. options.js: renders version/settings, preserves pos/collapsed, resetPos, resetAll, live sync
+  {
+    const o = setupOptions({
+      theme: 'light',
+      searchSuffix: 'karaoke',
+      countInSound: false,
+      pos: { x: 42, y: 84 },
+      collapsed: true,
+    });
+    assert.strictEqual(o.$('version').textContent, 'v1.3.0');
+    assert.strictEqual(o.$('aboutVersion').textContent, '(v1.3.0)');
+    assert.strictEqual(o.docEl.dataset.theme, 'light');
+    assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "Oasis Wonderwall karaoke"');
+    assert.strictEqual(o.$('countInVolume').disabled, true);
+    assert.strictEqual(o.themeRadios.find((r) => r.value === 'light').checked, true);
+
+    // Changing volume preserves pos & collapsed
+    o.$('volume').value = '55';
+    o.$('volume').dispatch('input');
+    assert.strictEqual(o.saves.at(-1).jamtab.volume, 55);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(o.saves.at(-1).jamtab.pos)), { x: 42, y: 84 });
+    assert.strictEqual(o.saves.at(-1).jamtab.collapsed, true);
+
+    // Reset panel position only clears pos & collapsed
+    o.$('resetPos').dispatch('click');
+    assert.strictEqual(o.saves.at(-1).jamtab.pos, null);
+    assert.strictEqual(o.saves.at(-1).jamtab.collapsed, false);
+    assert.strictEqual(o.saves.at(-1).jamtab.volume, 55);
+
+    // Reset all respects confirm() === false
+    const saveCount = o.saves.length;
+    o.setConfirmResult(false);
+    o.$('resetAll').dispatch('click');
+    assert.strictEqual(o.confirms.length, 1);
+    assert.strictEqual(o.saves.length, saveCount);
+
+    // Reset all restores defaults when confirmed
+    o.setConfirmResult(true);
+    o.$('resetAll').dispatch('click');
+    assert.strictEqual(o.saves.at(-1).jamtab.theme, 'system');
+    assert.strictEqual(o.saves.at(-1).jamtab.searchSuffix, 'guitar backing track');
+    assert.strictEqual(o.saves.at(-1).jamtab.volume, 80);
+
+    // Live storage.onChanged updates UI
+    o.emitStorage({ theme: 'dark', countInSound: true, countInVolume: 65 });
+    assert.strictEqual(o.docEl.dataset.theme, 'dark');
+    assert.strictEqual(o.$('countInVolume').disabled, false);
+    assert.strictEqual(o.$('countInVolumeVal').textContent, '65%');
+  }
+
+  console.log('ok');
+})();
