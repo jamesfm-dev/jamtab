@@ -17,6 +17,11 @@
   const { DEFAULTS, normalizeSettings, resolveTheme, formatSearchQuery } = globalThis.JamTabSettings;
   const SCROLL_SPEEDS = [3, 5, 8, 12, 17, 23, 30, 40, 52, 65];
   const SCROLL_MIN = 1, SCROLL_MAX = SCROLL_SPEEDS.length;
+  const BPM_MIN = 40, BPM_MAX = 240;
+  const TAP_MAX_SAMPLES = 8;
+  const TAP_BASE_RESET_MS = 2000;
+  const STALE_RATE_MS = 1000;
+  const STALE_RATE_DROPS = 2;
   let S = { ...DEFAULTS };
   let tracks = [];
   let sel = -1;
@@ -47,6 +52,10 @@
   let adSeekTime = 0;
   let lastTrackTime = 0;
   let adStatusShown = false;
+  let playerRate = null;
+  let rateGuard = null;
+  let countFromEnd = false;
+  let tapTimes = [];
 
   const host = document.createElement('div');
   host.id = 'jamtab-host';
@@ -135,7 +144,9 @@
     if (!t || !/^[\w-]{11}$/.test(t.id)) return;
     sel = i; ready = false; ytState = -1;
     hasStartedTrack = false; lastTrackTime = 0; probeMuted = false;
+    playerRate = null; rateGuard = null; tapTimes = [];
     clearProbeTimers(); resetAdState();
+    updateTempoHint();
     clearInterval(listenTimer);
     const p = $('player');
     p.textContent = '';
@@ -240,8 +251,7 @@
     onAdTransition(wasAd);
   }
 
-  function updateMsgAd(info) {
-    const wasAd = isAdActive();
+  function updateMsgAdFlags(info) {
     const trackId = tracks[sel] ? tracks[sel].id : '';
     if (typeof info.adState === 'number') {
       if (info.adState === 1 || info.adState === 2) msgAdFlag = true;
@@ -254,6 +264,13 @@
     if (info.videoData && typeof info.videoData.video_id === 'string' && info.videoData.video_id && trackId) {
       msgAdVideo = info.videoData.video_id !== trackId;
     }
+  }
+
+  function processInfoPacket(info) {
+    const wasAd = isAdActive();
+    updateMsgAdFlags(info);
+    // Apply returning track rate after ad flags clear, before onAdTransition starts count-in.
+    if (!isAdActive() && 'playbackRate' in info) applyPlayerRate(info.playbackRate);
     onAdTransition(wasAd);
   }
 
@@ -298,14 +315,19 @@
     }
     const info = m.info;
     if (m.event === 'onReady' || m.event === 'initialDelivery') {
-      if (ready) return;
-      ready = true;
-      cmd('setVolume', [S.volume]);
-      cmd('setPlaybackRate', [S.speed]);
-      post({ event: 'jamtabProbeAd' });
+      if (!ready) {
+        ready = true;
+        cmd('setVolume', [S.volume]);
+        cmd('addEventListener', ['onPlaybackRateChange']);
+        syncRequestedSpeed(1);
+        post({ event: 'jamtabProbeAd' });
+      }
+      if (m.event === 'initialDelivery' && info && typeof info === 'object') {
+        processInfoPacket(info);
+      }
       if (pendingPlay) { pendingPlay = false; startPlay(); }
-    } else if (m.event === 'infoDelivery' && info) {
-      updateMsgAd(info);
+    } else if (m.event === 'infoDelivery' && info && typeof info === 'object') {
+      processInfoPacket(info);
       if (!isAdActive() && state !== 'ad' && state !== 'probing') {
         if (info.currentTime != null || info.duration != null) {
           const cur = info.currentTime != null ? info.currentTime : 0;
@@ -317,6 +339,8 @@
       if (typeof info.playerState === 'number') onPlayerState(info.playerState);
     } else if (m.event === 'onStateChange' && typeof info === 'number') {
       onPlayerState(info);
+    } else if (m.event === 'onPlaybackRateChange') {
+      if (!isAdActive() && state !== 'ad') applyPlayerRate(info, true);
     } else if (m.event === 'onError') {
       const wasPending = pendingPlay || state === 'probing' || state === 'ad' || state === 'counting';
       clearProbeTimers(); probeMuted = false; resetAdState();
@@ -334,7 +358,80 @@
     }
   });
 
-  // ---------- count-in ----------
+  // ---------- tempo & count-in ----------
+  const isValidRate = (r) => typeof r === 'number' && Number.isFinite(r) && r > 0;
+  const getPlaybackRate = () => (isValidRate(playerRate) ? playerRate : S.speed);
+  const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+
+  function applyPlayerRate(rate, explicit = false) {
+    if (!isValidRate(rate)) return;
+    if (rateGuard) {
+      // Only suppress brief initial/pre-change stale snapshots; explicit events or sustained reports win.
+      if (explicit || rate !== rateGuard.rate || nowMs() >= rateGuard.until || rateGuard.drops <= 0) {
+        rateGuard = null;
+      } else {
+        rateGuard.drops -= 1;
+        return;
+      }
+    }
+    const prevRate = getPlaybackRate();
+    playerRate = rate;
+    updateTempoHint();
+    if (rate !== prevRate) {
+      tapTimes = [];
+      restartCountIfActive();
+    }
+  }
+
+  function syncRequestedSpeed(prevPlayer) {
+    if (!ready) {
+      rateGuard = null;
+      return;
+    }
+    const stale = prevPlayer !== null ? prevPlayer : (rateGuard ? rateGuard.rate : 1);
+    rateGuard = S.speed !== stale
+      ? { rate: stale, until: nowMs() + STALE_RATE_MS, drops: STALE_RATE_DROPS }
+      : null;
+    cmd('setPlaybackRate', [S.speed]);
+  }
+
+  function formatBpm(bpm) {
+    const rounded = Math.round(bpm * 10) / 10;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+  }
+
+  function updateTempoHint() {
+    const el = $('tempo-hint');
+    if (!el) return;
+    const rate = getPlaybackRate();
+    el.textContent = rate === 1 && S.speed === 1
+      ? 'Original BPM · auto-scales with speed'
+      : `Count-in: ${formatBpm(S.bpm * rate)} BPM at ${rate}× (keep original BPM)`;
+  }
+
+  function tapTempo() {
+    const now = nowMs();
+    const rate = getPlaybackRate();
+    // Scale pause timeout below 1× so slow tracks remain tappable without triggering a reset.
+    const resetMs = TAP_BASE_RESET_MS / Math.min(1, rate);
+    if (tapTimes.length) {
+      const dt = now - tapTimes[tapTimes.length - 1];
+      if (dt <= 0) return;
+      if (dt > resetMs) tapTimes = [];
+    }
+    tapTimes.push(now);
+    if (tapTimes.length > TAP_MAX_SAMPLES) tapTimes.shift();
+    if (tapTimes.length < 2) return;
+    const avgMs = (tapTimes[tapTimes.length - 1] - tapTimes[0]) / (tapTimes.length - 1);
+    if (!Number.isFinite(avgMs) || avgMs <= 0) return;
+    // Recover original 1× track BPM from taps made at the current playback rate.
+    const originalBpm = Math.round((60000 / avgMs) / rate);
+    S.bpm = Math.min(BPM_MAX, Math.max(BPM_MIN, originalBpm));
+    $('bpm').value = S.bpm;
+    updateTempoHint();
+    save();
+  }
+
   function countIn(beats, bpm) {
     return new Promise((resolve) => {
       const interval = 60 / bpm;
@@ -431,9 +528,24 @@
     setUi();
   }
 
+  function ensureAudioCtx() {
+    if (!(S.beats > 0 && S.countInSound && S.countInVolume > 0)) return;
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume();
+  }
+
+  function restartCountIfActive() {
+    if (state !== 'counting') return;
+    const seq = ++playSeq;
+    if (count) { count.cancel(); count = null; }
+    runCountInAndPlay(seq, countFromEnd);
+  }
+
   async function runCountInAndPlay(seq, fromEnd = false) {
+    countFromEnd = fromEnd;
     state = 'counting'; setUi();
-    if (S.beats > 0 && (!(await countIn(S.beats, S.bpm)) || seq !== playSeq)) return;
+    ensureAudioCtx();
+    if (S.beats > 0 && (!(await countIn(S.beats, S.bpm * getPlaybackRate())) || seq !== playSeq)) return;
     if (seq !== playSeq) return;
     if (!fromEnd || S.beats > 0) ytState = -1;
     cmd('playVideo');
@@ -458,10 +570,7 @@
   }
 
   async function startPlay(fromEnd = false, forceFromZero = false) {
-    if (S.beats > 0 && S.countInSound && S.countInVolume > 0) {
-      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      audioCtx.resume();
-    }
+    ensureAudioCtx();
     if (sel < 0) {
       const i = tracks.findIndex((t) => !bad.has(t.id));
       if (i < 0) return setStatus('No tracks to play');
@@ -513,9 +622,28 @@
   $('settings').onclick = () => chrome.runtime.sendMessage({ type: 'openOptions' });
   $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; save(); };
   $('vol').oninput = (e) => { S.volume = +e.target.value; cmd('setVolume', [S.volume]); save(); };
-  $('speed').onchange = (e) => { S.speed = +e.target.value; cmd('setPlaybackRate', [S.speed]); save(); };
+  $('speed').onchange = (e) => {
+    const prevRate = getPlaybackRate();
+    const prevPlayer = playerRate;
+    S.speed = +e.target.value;
+    playerRate = null;
+    syncRequestedSpeed(prevPlayer);
+    updateTempoHint();
+    if (getPlaybackRate() !== prevRate) {
+      tapTimes = [];
+      restartCountIfActive();
+    }
+    save();
+  };
   $('beats').onchange = (e) => { S.beats = +e.target.value; save(); };
-  $('bpm').onchange = (e) => { S.bpm = Math.min(240, Math.max(40, +e.target.value || DEFAULTS.bpm)); e.target.value = S.bpm; save(); };
+  $('bpm').onchange = (e) => {
+    tapTimes = [];
+    S.bpm = Math.min(BPM_MAX, Math.max(BPM_MIN, +e.target.value || DEFAULTS.bpm));
+    $('bpm').value = S.bpm;
+    updateTempoHint();
+    save();
+  };
+  $('tap').onclick = tapTempo;
   $('auto').onchange = (e) => {
     S.autoscroll = e.target.checked;
     save();
@@ -571,7 +699,9 @@
     setLoop(false);
     tracks = []; sel = -1; ready = false; ytState = -1; bad.clear();
     hasStartedTrack = false; lastTrackTime = 0; probeMuted = false;
+    playerRate = null; rateGuard = null; tapTimes = [];
     clearProbeTimers(); resetAdState();
+    updateTempoHint();
     $('player').textContent = 'Pick a track';
     renderList();
     refreshQuery();
@@ -584,6 +714,7 @@
     $('speed').value = String(S.speed);
     $('beats').value = String(S.beats);
     $('bpm').value = S.bpm;
+    updateTempoHint();
     $('auto').checked = S.autoscroll;
     panel.classList.toggle('collapsed', S.collapsed);
     $('collapse').textContent = S.collapsed ? '+' : '–';
@@ -594,10 +725,18 @@
     chrome.storage.onChanged.addListener((changes, area) => {
       if (area !== 'local' || !changes.jamtab) return;
       const prev = S;
+      const prevRate = getPlaybackRate();
+      const prevPlayer = playerRate;
       S = normalizeSettings(changes.jamtab.newValue);
+      if (S.bpm !== prev.bpm) tapTimes = [];
+      if (S.speed !== prev.speed) {
+        playerRate = null;
+        tapTimes = [];
+        syncRequestedSpeed(prevPlayer);
+      }
       syncUiFromSettings();
+      if (S.speed !== prev.speed && getPlaybackRate() !== prevRate) restartCountIfActive();
       if (ready && S.volume !== prev.volume) cmd('setVolume', [S.volume]);
-      if (ready && S.speed !== prev.speed) cmd('setPlaybackRate', [S.speed]);
       if (state === 'playing' && S.autoscroll !== prev.autoscroll) {
         if (S.autoscroll) startScroll(); else stopScroll();
       }

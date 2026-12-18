@@ -24,7 +24,7 @@
       <div class="row">
         <span>Vol</span>
         <input type="range" id="vol" min="0" max="100" aria-label="Volume">
-        <select id="speed" aria-label="Speed">
+        <select id="speed" aria-label="Speed" title="Playback speed (count-in auto-scales)">
           <option>0.5</option>
           <option>0.75</option>
           <option>1</option>
@@ -42,8 +42,10 @@
           <option>8</option>
         </select>
         <span>beats @</span>
-        <input type="number" id="bpm" min="40" max="240" aria-label="BPM">
+        <input type="number" id="bpm" min="40" max="240" aria-label="Original track BPM" title="Original 1× track BPM — count-in auto-scales with speed (no need to halve at 0.5×)">
+        <button type="button" id="tap" aria-label="Tap tempo" title="Tap along at current speed to set original BPM">Tap</button>
       </div>
+      <div class="tempo-hint" id="tempo-hint"></div>
 
       <div class="row">
         <label title="Loop track (L)"><input type="checkbox" id="loop"> Loop</label>
@@ -135,7 +137,9 @@
       padding: 4px;
     }
 
-    input[type=number] { width: 60px; }
+    input[type=number] { width: 48px; min-width: 0; }
+    #tap { padding: 4px 7px; flex-shrink: 0; }
+    .tempo-hint { color: var(--muted); font-size: 11px; line-height: 1.25; margin-top: -4px; }
     input[type=range] { flex: 1; }
     input[type=checkbox] { margin: 0; }
 
