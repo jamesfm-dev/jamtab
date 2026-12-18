@@ -85,6 +85,11 @@
       bottom: 16px;
       z-index: 2147483646;
       width: 280px;
+      max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 16px);
+      display: flex;
+      flex-direction: column;
+      box-sizing: border-box;
       background: var(--bg);
       color: var(--fg);
       font: 13px system-ui, sans-serif;
@@ -114,6 +119,7 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-shrink: 0;
       padding: 8px 10px;
       background: var(--head-bg);
       cursor: move;
@@ -123,7 +129,16 @@
     }
 
     .head-actions { display: flex; gap: 4px; align-items: center; }
-    .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .body {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .body > * { flex-shrink: 0; }
     .panel.collapsed .body { display: none; }
     .row { display: flex; gap: 6px; align-items: center; }
     .row > input[type=text] { flex: 1; min-width: 0; }
@@ -173,6 +188,7 @@
 
     .player {
       width: 248px;
+      max-width: 100%;
       height: 140px;
       background: #000;
       border-radius: 4px;

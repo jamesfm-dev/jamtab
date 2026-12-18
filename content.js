@@ -22,6 +22,10 @@
   const TAP_BASE_RESET_MS = 2000;
   const STALE_RATE_MS = 1000;
   const STALE_RATE_DROPS = 2;
+  const PANEL_DEFAULT_MARGIN = 16;
+  const PANEL_FALLBACK_WIDTH = 280;
+  const PANEL_FALLBACK_HEIGHT = 400;
+  const PANEL_COLLAPSED_FALLBACK_HEIGHT = 36;
   let S = { ...DEFAULTS };
   let tracks = [];
   let sel = -1;
@@ -56,6 +60,8 @@
   let rateGuard = null;
   let countFromEnd = false;
   let tapTimes = [];
+  let drag = null;
+  let lastViewport = null;
 
   const host = document.createElement('div');
   host.id = 'jamtab-host';
@@ -77,12 +83,89 @@
     darkMedia.addEventListener('change', () => { if (S.theme === 'system') applyTheme(); });
   }
 
-  function applyPosition() {
-    if (S.pos) {
-      Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
-    } else {
-      Object.assign(panel.style, { left: '', top: '', right: '16px', bottom: '16px' });
+  function getViewport() {
+    const docEl = document.documentElement;
+    const layoutWidth = docEl && docEl.clientWidth > 0 ? docEl.clientWidth : (window.innerWidth || 0);
+    const layoutHeight = docEl && docEl.clientHeight > 0 ? docEl.clientHeight : (window.innerHeight || 0);
+    const vv = window.visualViewport;
+    if (vv && Number.isFinite(vv.width) && vv.width > 0 && Number.isFinite(vv.height) && vv.height > 0) {
+      const left = Number.isFinite(vv.offsetLeft) ? vv.offsetLeft : 0;
+      const top = Number.isFinite(vv.offsetTop) ? vv.offsetTop : 0;
+      const scale = Number.isFinite(vv.scale) && vv.scale > 0 ? vv.scale : 1;
+      const pinched = scale > 1.001 || Math.abs(left) > 0.5 || Math.abs(top) > 0.5;
+      return { left, top, width: vv.width, height: vv.height, scale, pinched };
     }
+    return { left: 0, top: 0, width: layoutWidth, height: layoutHeight, scale: 1, pinched: false };
+  }
+
+  function getPanelSize(vp, maxW = vp.width, maxH = vp.height) {
+    const rect = typeof panel.getBoundingClientRect === 'function' ? panel.getBoundingClientRect() : null;
+    const rawW = rect && Number.isFinite(rect.width) && rect.width > 0
+      ? rect.width
+      : (panel.offsetWidth > 0 ? panel.offsetWidth : PANEL_FALLBACK_WIDTH);
+    const fallbackH = S.collapsed ? PANEL_COLLAPSED_FALLBACK_HEIGHT : PANEL_FALLBACK_HEIGHT;
+    const rawH = rect && Number.isFinite(rect.height) && rect.height > 0
+      ? rect.height
+      : (panel.offsetHeight > 0 ? panel.offsetHeight : fallbackH);
+    return {
+      width: maxW > 0 ? Math.min(rawW, maxW) : rawW,
+      height: maxH > 0 ? Math.min(rawH, maxH) : rawH,
+    };
+  }
+
+  function clampPosition(x, y, vp = getViewport(), maxW = vp.width, maxH = vp.height) {
+    const { width, height } = getPanelSize(vp, maxW, maxH);
+    const minX = Math.ceil(vp.left);
+    const minY = Math.ceil(vp.top);
+    const maxX = Math.max(minX, Math.floor(vp.left + vp.width - width));
+    const maxY = Math.max(minY, Math.floor(vp.top + vp.height - height));
+    return {
+      x: Math.min(maxX, Math.max(minX, Math.round(x))),
+      y: Math.min(maxY, Math.max(minY, Math.round(y))),
+    };
+  }
+
+  function viewportChanged(a, b) {
+    return !a || a.pinched !== b.pinched
+      || Math.abs(a.left - b.left) > 0.5 || Math.abs(a.top - b.top) > 0.5
+      || Math.abs(a.width - b.width) > 0.5 || Math.abs(a.height - b.height) > 0.5;
+  }
+
+  function applyPosition() {
+    const vp = getViewport();
+    lastViewport = vp;
+    const hasViewport = vp.width > 0 && vp.height > 0;
+    if (S.pos) {
+      if (hasViewport) {
+        // Constrain panel size before measuring so clamping uses post-fit dimensions.
+        panel.style.maxWidth = Math.floor(vp.width) + 'px';
+        panel.style.maxHeight = Math.floor(vp.height) + 'px';
+        const { x, y } = clampPosition(S.pos.x, S.pos.y, vp);
+        Object.assign(panel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+      } else {
+        panel.style.maxWidth = '';
+        panel.style.maxHeight = '';
+        Object.assign(panel.style, { left: S.pos.x + 'px', top: S.pos.y + 'px', right: 'auto', bottom: 'auto' });
+      }
+      return;
+    }
+    if (hasViewport && vp.pinched) {
+      const marginX = vp.width > PANEL_DEFAULT_MARGIN * 2 ? PANEL_DEFAULT_MARGIN : 0;
+      const marginY = vp.height > PANEL_DEFAULT_MARGIN * 2 ? PANEL_DEFAULT_MARGIN : 0;
+      const maxW = Math.max(0, Math.floor(vp.width - marginX));
+      const maxH = Math.max(0, Math.floor(vp.height - marginY));
+      panel.style.maxWidth = maxW + 'px';
+      panel.style.maxHeight = maxH + 'px';
+      const { width, height } = getPanelSize(vp, maxW, maxH);
+      const { x, y } = clampPosition(vp.left + vp.width - marginX - width, vp.top + vp.height - marginY - height, vp, maxW, maxH);
+      Object.assign(panel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
+      return;
+    }
+    const rightMargin = hasViewport && vp.width <= PANEL_DEFAULT_MARGIN * 2 ? 0 : PANEL_DEFAULT_MARGIN;
+    const bottomMargin = hasViewport && vp.height <= PANEL_DEFAULT_MARGIN * 2 ? 0 : PANEL_DEFAULT_MARGIN;
+    panel.style.maxWidth = hasViewport ? Math.max(0, Math.floor(vp.width - rightMargin)) + 'px' : '';
+    panel.style.maxHeight = hasViewport ? Math.max(0, Math.floor(vp.height - bottomMargin)) + 'px' : '';
+    Object.assign(panel.style, { left: '', top: '', right: rightMargin + 'px', bottom: bottomMargin + 'px' });
   }
 
   // ---------- song detection ----------
@@ -119,6 +202,7 @@
       b.onclick = () => { stopAll(); selectTrack(i); };
       list.appendChild(b);
     });
+    if (!drag) applyPosition();
   }
 
   function search() {
@@ -620,7 +704,7 @@
   $('search').onclick = search;
   $('q').onkeydown = (e) => { if (e.key === 'Enter') search(); };
   $('settings').onclick = () => chrome.runtime.sendMessage({ type: 'openOptions' });
-  $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; save(); };
+  $('collapse').onclick = () => { S.collapsed = !S.collapsed; panel.classList.toggle('collapsed', S.collapsed); $('collapse').textContent = S.collapsed ? '+' : '–'; applyPosition(); save(); };
   $('vol').oninput = (e) => { S.volume = +e.target.value; cmd('setVolume', [S.volume]); save(); };
   $('speed').onchange = (e) => {
     const prevRate = getPlaybackRate();
@@ -673,22 +757,49 @@
     }
   }, true);
 
-  // drag
-  let drag = null;
+  // drag & viewport sync
   $('head').addEventListener('pointerdown', (e) => {
     if (e.target.id === 'collapse' || e.target.id === 'settings' || e.target.tagName === 'BUTTON') return;
     const r = panel.getBoundingClientRect();
-    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, moved: false };
     $('head').setPointerCapture(e.pointerId);
   });
   $('head').addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const x = Math.min(window.innerWidth - 40, Math.max(0, e.clientX - drag.dx));
-    const y = Math.min(window.innerHeight - 30, Math.max(0, e.clientY - drag.dy));
+    const vp = getViewport();
+    if (vp.width > 0 && vp.height > 0) {
+      panel.style.maxWidth = Math.floor(vp.width) + 'px';
+      panel.style.maxHeight = Math.floor(vp.height) + 'px';
+    }
+    const { x, y } = clampPosition(e.clientX - drag.dx, e.clientY - drag.dy, vp);
     Object.assign(panel.style, { left: x + 'px', top: y + 'px', right: 'auto', bottom: 'auto' });
     S.pos = { x, y };
+    drag.moved = true;
   });
-  $('head').addEventListener('pointerup', () => { if (drag) { drag = null; save(); } });
+  const endDrag = () => {
+    if (!drag) return;
+    const { moved } = drag;
+    drag = null;
+    if (moved) save();
+  };
+  $('head').addEventListener('pointerup', endDrag);
+  $('head').addEventListener('pointercancel', endDrag);
+
+  const onViewportChange = () => { if (!drag) applyPosition(); };
+  const onVisualViewportScroll = () => {
+    if (drag) return;
+    const vp = getViewport();
+    if (viewportChanged(lastViewport, vp)) applyPosition();
+  };
+  window.addEventListener('resize', onViewportChange);
+  window.addEventListener('pageshow', onViewportChange);
+  if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+    window.visualViewport.addEventListener('resize', onViewportChange);
+    window.visualViewport.addEventListener('scroll', onVisualViewportScroll);
+  }
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { if (!drag) applyPosition(); }).observe(panel);
+  }
 
   // SPA navigation
   setInterval(() => {

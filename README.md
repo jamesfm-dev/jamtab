@@ -27,6 +27,7 @@ Chrome extension (Manifest V3). On an Ultimate Guitar tab page it adds a floatin
 - Ad-aware syncing: if a YouTube ad plays before or during a track, JamTab holds the count-in, playback timer, and auto-scroll until the ad finishes, then syncs automatically once the track starts or resumes.
 - Auto-scroll scrolls the page directly (default speed `2`), can be toggled mid-song, stops if you pause inside the YouTube player, keeps your speed across Pause/Replay, and resets to `2` when a song ends or you switch tabs.
 - Loop keeps your auto-scroll speed, scrolls back to the top even when Auto-scroll is off, and resets to off when you reload or switch tabs.
+- Panel positioning: the panel automatically stays inside the viewable screen across browser zoom, pinch-zoom, window resizes, and page reloads (scrolling internally if the viewport is shorter than the panel) without overwriting your saved position.
 - Tests: `node --test`
 
 ---

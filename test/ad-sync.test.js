@@ -669,8 +669,8 @@ test('embed.js: origin scoping, ad class/overlay detection, transitions, and pro
   assert.deepStrictEqual(e.posted.at(-1).data, { event: 'jamtabAdState', ad: true });
 });
 
-test('manifest.json: version 1.6.0 and embed.js content script configuration', () => {
-  assert.strictEqual(manifest.version, '1.6.0');
+test('manifest.json: version 1.6.1 and embed.js content script configuration', () => {
+  assert.strictEqual(manifest.version, '1.6.1');
   const embedEntry = manifest.content_scripts.find((c) => Array.isArray(c.js) && c.js.includes('embed.js'));
   assert.ok(embedEntry);
   assert.strictEqual(embedEntry.all_frames, true);
