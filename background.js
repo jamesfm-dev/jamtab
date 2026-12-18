@@ -33,9 +33,16 @@ if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage)
       chrome.runtime.openOptionsPage();
       return;
     }
-    if (msg.type !== 'search') return;
+    if (msg.type !== 'search' && msg.type !== 'getPanel') return;
     (async () => {
       try {
+        // Read the packaged template here so it stays private to the extension.
+        if (msg.type === 'getPanel') {
+          const res = await fetch(chrome.runtime.getURL('panel.html'));
+          if (!res.ok) throw new Error('panel.html returned ' + res.status);
+          sendResponse({ ok: true, html: await res.text() });
+          return;
+        }
         const res = await fetch('https://www.youtube.com/results?search_query=' + encodeURIComponent(msg.query));
         if (!res.ok) throw new Error('YouTube returned ' + res.status);
         sendResponse({ ok: true, results: parseResults(await res.text()) });

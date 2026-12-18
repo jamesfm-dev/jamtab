@@ -3,7 +3,9 @@ const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 
-function setup() {
+const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+
+async function setup() {
   const els = new Map();
   const winListeners = {};
   const cmds = [];
@@ -18,7 +20,9 @@ function setup() {
   const intervals = [];
 
   const root = {
-    append() {},
+    append(html) {
+      for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) makeEl(tag, id);
+    },
     getElementById: (id) => els.get(id) || null,
   };
 
@@ -63,7 +67,10 @@ function setup() {
       storage: { local: { get: (_, cb) => cb({ jamtab: { beats: 2, bpm: 240, autoscroll: true } }), set: (v) => saves.push(v) } },
       runtime: {
         lastError: null,
-        sendMessage: (msg, cb) => cb({ ok: true, results: [{ id: 'IptBgUaXPMw', title: 'Track 1', duration: '3:00', channel: 'Ch' }] }),
+        sendMessage: (msg, cb) => {
+          if (msg.type === 'getPanel') return Promise.resolve({ ok: true, html: read('panel.html') });
+          cb({ ok: true, results: [{ id: 'IptBgUaXPMw', title: 'Track 1', duration: '3:00', channel: 'Ch' }] });
+        },
       },
     },
     location: { href: 'https://tabs.ultimate-guitar.com/tab/oasis/wonderwall-chords-27596', origin: 'https://tabs.ultimate-guitar.com' },
@@ -79,20 +86,13 @@ function setup() {
       documentElement: makeEl('html'),
       getElementById: () => null,
       querySelector: () => null,
-      createElement(tag) {
-        const el = makeEl(tag);
-        if (tag === 'div') {
-          let html = '';
-          Object.defineProperty(el, 'innerHTML', {
-            get: () => html,
-            set(v) {
-              html = v;
-              for (const m of v.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) makeEl(m[1], m[2]);
-            },
-          });
-        }
-        return el;
-      },
+      createElement: makeEl,
+    },
+    DOMParser: class {
+      parseFromString(html) {
+        const match = html.match(/<template>(.*?)<\/template>/s);
+        return { querySelector: (sel) => sel === 'template' && match && { content: match[1] } };
+      }
     },
     window: null,
   };
@@ -117,8 +117,8 @@ function setup() {
   ctx.addEventListener = ctx.window.addEventListener;
 
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'settings.js'), 'utf8'), ctx);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'content.js'), 'utf8'), ctx);
+  vm.runInContext(read('settings.js'), ctx);
+  await vm.runInContext(read('content.js'), ctx);
 
   const $ = (id) => els.get(id);
   const flushTimers = async () => {
@@ -163,7 +163,7 @@ function setup() {
 (async () => {
   // 1. Replay from playing state: stops scroll, scrolls to top, seeks to 0, pauses for count-in, then plays & restarts scroll while preserving custom speed
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.$('play').onclick();
@@ -195,7 +195,7 @@ function setup() {
 
   // 2. When Auto-scroll is unchecked, replay does not scroll the page
   {
-    const s = setup();
+    const s = await setup();
     s.$('auto').onchange({ target: { checked: false } });
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
@@ -205,7 +205,7 @@ function setup() {
 
   // 3. Keyboard shortcut: r / R works even when a button is focused; modifiers and inputs are ignored
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
 
@@ -226,7 +226,7 @@ function setup() {
 
   // 4. Replay mid-count-in does not lose reference to the new count-in when Space cancels it
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
 
@@ -242,7 +242,7 @@ function setup() {
 
   // 5. Scroll speed stepper clamping & sub-pixel accumulation
   {
-    const s = setup();
+    const s = await setup();
     assert.strictEqual(s.$('scroll-speed').textContent, '2');
     assert.strictEqual(s.$('scroll-down').disabled, false);
     assert.strictEqual(s.$('scroll-up').disabled, false);
@@ -277,7 +277,7 @@ function setup() {
 
   // 6. Song end resets scroll speed and stops scrolling; stray idle playerState 0 does not clobber custom speed
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.$('play').onclick();
@@ -310,7 +310,7 @@ function setup() {
 
   // 7. Pause preserves scroll speed; SPA tab switch resets it
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.$('play').onclick();
@@ -338,7 +338,7 @@ function setup() {
 
   // 8. YouTube iframe pause stops autoscroll without resetting speed, does not cancel count-in, and beats=0 replay skips leading pauseVideo
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.$('play').onclick();
@@ -376,7 +376,7 @@ function setup() {
 
   // 9. Toggling Auto-scroll checkbox mid-song starts/stops scrolling immediately
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
 
@@ -398,7 +398,7 @@ function setup() {
 
   // 10. Loop toggle, L shortcut, and session-only (no storage writes)
   {
-    const s = setup();
+    const s = await setup();
     assert.strictEqual(s.$('loop').checked, false);
 
     s.$('loop').onchange({ target: { checked: true } });
@@ -422,7 +422,7 @@ function setup() {
 
   // 11. Loop ON with count-in (beats > 0) & Auto-scroll ON: loops on end, scrolls to top, preserves speed, repeats again
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.$('play').onclick();
@@ -466,7 +466,7 @@ function setup() {
 
   // 12. Loop ON seamless (beats === 0): dedupes paired playerState 0, loops again after playback resumes
   {
-    const s = setup();
+    const s = await setup();
     s.$('beats').onchange({ target: { value: '0' } });
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
@@ -497,7 +497,7 @@ function setup() {
 
   // 13. Loop ON with Auto-scroll OFF still scrolls to top on loop; manual replay click does not
   {
-    const s = setup();
+    const s = await setup();
     s.$('auto').onchange({ target: { checked: false } });
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
@@ -517,7 +517,7 @@ function setup() {
 
   // 14. Loop edge cases: idle/paused playerState 0 doesn't loop, SPA switch resets loop, unchecking mid-song stops normally
   {
-    const s = setup();
+    const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
     s.key({ key: 'l' });

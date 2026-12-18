@@ -1,4 +1,12 @@
-(() => {
+(async () => {
+  if (document.getElementById('jamtab-host')) return;
+
+  const { ok, html, error } = await chrome.runtime.sendMessage({ type: 'getPanel' });
+  if (!ok) throw new Error(error);
+  const template = new DOMParser().parseFromString(html, 'text/html').querySelector('template');
+  if (!template) throw new Error('Missing template in panel.html');
+
+  // Another injection may have mounted the panel while the worker was loading it.
   if (document.getElementById('jamtab-host')) return;
 
   const YT = 'https://www.youtube.com';
@@ -22,81 +30,10 @@
   let lastHref = location.href;
   let lastDetectedQuery = '';
 
-  const CSS = `
-  :host { all: initial; }
-  .panel { --bg: #1b1d23; --fg: #eee; --head-bg: #2a2d36; --surface: #262932; --input-bg: #11131a; --border: #444;
-    --btn-bg: #3a3f4b; --btn-hover: #4a5060; --sel-bg: #2d4f8f; --sel-fg: #fff; --muted: #aaa;
-    --shadow: 0 6px 24px rgba(0,0,0,.5); --panel-border: transparent;
-    position: fixed; z-index: 2147483646; width: 280px; background: var(--bg); color: var(--fg); font: 13px system-ui, sans-serif;
-    border: 1px solid var(--panel-border); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
-  .panel.light { --bg: #f6f7f9; --fg: #1b1d23; --head-bg: #e5e8ef; --surface: #e9ecf2; --input-bg: #ffffff; --border: #c5cbd6;
-    --btn-bg: #dce0e8; --btn-hover: #cdd3df; --sel-bg: #2d5bd1; --sel-fg: #fff; --muted: #555b66;
-    --shadow: 0 6px 24px rgba(0,0,0,.18); --panel-border: #c5cbd6; }
-  .head { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; background: var(--head-bg); cursor: move; user-select: none; touch-action: none; font-weight: 600; }
-  .head-actions { display: flex; gap: 4px; align-items: center; }
-  .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-  .panel.collapsed .body { display: none; }
-  .row { display: flex; gap: 6px; align-items: center; }
-  .row > input[type=text] { flex: 1; min-width: 0; }
-  input, select, button { font: inherit; }
-  input[type=text], input[type=number], select { background: var(--input-bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 4px; }
-  input[type=number] { width: 60px; }
-  input[type=range] { flex: 1; }
-  input[type=checkbox] { margin: 0; }
-  button { background: var(--btn-bg); color: var(--fg); border: 0; border-radius: 4px; padding: 5px 9px; cursor: pointer; }
-  button:hover:not(:disabled) { background: var(--btn-hover); }
-  button:disabled { opacity: .4; cursor: default; }
-  #scroll-speed { min-width: 18px; text-align: center; }
-  .scroll-group { margin-left: auto; display: flex; align-items: center; gap: 4px; background: var(--surface); padding: 3px 6px; border-radius: 6px; }
-  .scroll-group label { margin-right: 2px; }
-  .scroll-group button { padding: 3px 8px; }
-  #play { background: #1f8f4e; color: #fff; font-weight: 600; min-width: 90px; }
-  #play:hover:not(:disabled) { background: #24a359; }
-  .player { width: 248px; height: 140px; background: #000; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #888; overflow: hidden; }
-  iframe { width: 100%; height: 100%; border: 0; }
-  .list { max-height: 200px; overflow: auto; display: flex; flex-direction: column; gap: 3px; }
-  .list button { text-align: left; background: var(--surface); }
-  .list button.sel { background: var(--sel-bg); color: var(--sel-fg); }
-  .list button.sel small { color: rgba(255,255,255,.85); }
-  .list button.bad { opacity: .45; }
-  .list small { display: block; color: var(--muted); }
-  .status { color: var(--muted); font-size: 12px; min-height: 1em; }
-  label { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; font: 800 30vh system-ui, sans-serif;
-    color: #fff; text-shadow: 0 0 30px #000, 0 0 8px #000; pointer-events: none; z-index: 2147483647; }
-  .overlay.on { display: flex; }`;
-
-  const HTML = `
-  <div class="panel" id="panel" style="right:16px;bottom:16px">
-    <div class="head" id="head"><span>🎸 JamTab</span><div class="head-actions"><button id="settings" aria-label="Settings" title="Settings">⚙</button><button id="collapse" aria-label="Collapse">–</button></div></div>
-    <div class="body">
-      <div class="row"><input type="text" id="q" aria-label="Search"><button id="search">Search</button></div>
-      <div class="player" id="player">Pick a track</div>
-      <div class="row"><button id="play" aria-label="Play">▶ Play</button><button id="replay" aria-label="Replay" title="Replay from start (R)">↺ Replay</button><span id="time">0:00 / 0:00</span></div>
-      <div class="row"><span>Vol</span><input type="range" id="vol" min="0" max="100" aria-label="Volume">
-        <select id="speed" aria-label="Speed"><option>0.5</option><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option></select></div>
-      <div class="row"><span>Count-in</span>
-        <select id="beats" aria-label="Count-in beats"><option value="0">off</option><option>2</option><option>4</option><option>8</option></select>
-        <span>beats @</span><input type="number" id="bpm" min="40" max="240" aria-label="BPM"></div>
-      <div class="row"><label title="Loop track (L)"><input type="checkbox" id="loop"> Loop</label>
-        <div class="scroll-group" role="group" aria-label="Auto-scroll"><label><input type="checkbox" id="auto"> Auto-scroll</label>
-          <button id="scroll-down" aria-label="Slower scroll" title="Slower scroll">–</button>
-          <span id="scroll-speed">2</span>
-          <button id="scroll-up" aria-label="Faster scroll" title="Faster scroll">+</button></div></div>
-      <div class="status" id="status"></div>
-      <div class="list" id="list"></div>
-    </div>
-  </div>
-  <div class="overlay" id="overlay"></div>`;
-
   const host = document.createElement('div');
   host.id = 'jamtab-host';
   const root = host.attachShadow({ mode: 'open' });
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  const wrap = document.createElement('div');
-  wrap.innerHTML = HTML; // static template, no untrusted data
-  root.append(style, ...wrap.children);
+  root.append(template.content);
   document.documentElement.appendChild(host);
   const $ = (id) => root.getElementById(id);
   const panel = $('panel');
@@ -478,4 +415,4 @@
     refreshQuery();
     if (S.autoSearch) search();
   });
-})();
+})().catch((error) => console.error('JamTab failed to initialize', error));

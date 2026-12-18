@@ -1,8 +1,10 @@
 const assert = require('assert');
+const test = require('node:test');
 const vm = require('vm');
 const fs = require('fs');
 const path = require('path');
 
+const manifest = require('../manifest.json');
 const ROOT = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
@@ -16,7 +18,7 @@ function makeClassList() {
   };
 }
 
-function setupContent(stored = {}, opts = {}) {
+async function setupContent(stored = {}, opts = {}) {
   const els = new Map();
   const winListeners = {};
   const storageListeners = [];
@@ -30,7 +32,12 @@ function setupContent(stored = {}, opts = {}) {
   let nextTimer = 1;
   let prefersDark = opts.prefersDark !== undefined ? opts.prefersDark : true;
 
-  const root = { append() {}, getElementById: (id) => els.get(id) || null };
+  const root = {
+    append(html) {
+      for (const [, tag, id] of html.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) makeEl(tag, id);
+    },
+    getElementById: (id) => els.get(id) || null,
+  };
 
   function makeEl(tag, id) {
     const children = [];
@@ -72,6 +79,7 @@ function setupContent(stored = {}, opts = {}) {
       runtime: {
         lastError: null,
         sendMessage: (msg, cb) => {
+          if (msg.type === 'getPanel') return Promise.resolve({ ok: true, html: read('panel.html') });
           sentMsgs.push(msg);
           if (cb) cb({ ok: true, results: [{ id: 'IptBgUaXPMw', title: 'T1', duration: '3:00', channel: 'Ch' }] });
         },
@@ -90,20 +98,13 @@ function setupContent(stored = {}, opts = {}) {
       documentElement: makeEl('html'),
       getElementById: () => null,
       querySelector: () => null,
-      createElement(tag) {
-        const el = makeEl(tag);
-        if (tag === 'div') {
-          let html = '';
-          Object.defineProperty(el, 'innerHTML', {
-            get: () => html,
-            set(v) {
-              html = v;
-              for (const m of v.matchAll(/<(\w+)[^>]*\bid="([^"]+)"/g)) makeEl(m[1], m[2]);
-            },
-          });
-        }
-        return el;
-      },
+      createElement: makeEl,
+    },
+    DOMParser: class {
+      parseFromString(html) {
+        const match = html.match(/<template>(.*?)<\/template>/s);
+        return { querySelector: (sel) => sel === 'template' && match && { content: match[1] } };
+      }
     },
     window: null,
   };
@@ -145,7 +146,7 @@ function setupContent(stored = {}, opts = {}) {
 
   vm.createContext(ctx);
   vm.runInContext(read('settings.js'), ctx);
-  vm.runInContext(read('content.js'), ctx);
+  await vm.runInContext(read('content.js'), ctx);
 
   const $ = (id) => els.get(id);
   const flushTimers = async () => {
@@ -230,7 +231,7 @@ function setupOptions(stored = {}, opts = {}) {
 
   const ctx = {
     chrome: {
-      runtime: { getManifest: () => ({ version: '1.4.0' }) },
+      runtime: { getManifest: () => manifest },
       storage: {
         local: {
           get: (_, cb) => cb({ jamtab: stored }),
@@ -272,7 +273,7 @@ function setupOptions(stored = {}, opts = {}) {
   };
 }
 
-(async () => {
+test('settings', { timeout: 2000 }, async () => {
   // 1. settings.js: normalization, clamping, searchFormula/migration, formatSearchQuery, resolveTheme
   {
     const ctx = {};
@@ -360,14 +361,19 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(resolveTheme('dark', false), 'dark');
   }
 
-  // 2. background.js: openOptions message and toolbar action click
+  // 2. background.js: settings entry points and packaged panel loading
   {
     let opened = 0;
     let onMsg = null;
     let onClick = null;
     const ctx = {
+      fetch: async (url) => {
+        assert.strictEqual(url, 'chrome-extension://jamtab/panel.html');
+        return new Response(read('panel.html'));
+      },
       chrome: {
         runtime: {
+          getURL: (file) => `chrome-extension://jamtab/${file}`,
           openOptionsPage: () => { opened++; },
           onMessage: { addListener: (fn) => { onMsg = fn; } },
         },
@@ -381,11 +387,23 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(opened, 1);
     onClick();
     assert.strictEqual(opened, 2);
+
+    const getPanel = () => new Promise((resolve) => {
+      assert.strictEqual(onMsg({ type: 'getPanel' }, {}, resolve), true);
+    });
+    const panel = await getPanel();
+    assert.strictEqual(panel.ok, true);
+    assert.strictEqual(panel.html, read('panel.html'));
+
+    ctx.fetch = async () => new Response(null, { status: 404 });
+    const failure = await getPanel();
+    assert.strictEqual(failure.ok, false);
+    assert.match(failure.error, /404/);
   }
 
   // 3. content.js: theme resolution, live OS change, and storage.onChanged sync
   {
-    const s = setupContent({ theme: 'system' }, { prefersDark: false });
+    const s = await setupContent({ theme: 'system' }, { prefersDark: false });
     assert.strictEqual(s.$('panel').classList.contains('light'), true);
 
     s.setSystemDark(true);
@@ -400,7 +418,7 @@ function setupOptions(stored = {}, opts = {}) {
 
   // 4. content.js: searchFormula, legacy searchSuffix migration, empty query, live sync, and autoSearch: false
   {
-    const s = setupContent({ searchFormula: 'backing track {song} - {artist}', autoSearch: false });
+    const s = await setupContent({ searchFormula: 'backing track {song} - {artist}', autoSearch: false });
     assert.strictEqual(s.$('q').value, 'backing track Wonderwall - Oasis');
     assert.strictEqual(s.sentMsgs.some((m) => m.type === 'search'), false);
 
@@ -412,16 +430,16 @@ function setupOptions(stored = {}, opts = {}) {
     assert.deepStrictEqual(JSON.parse(JSON.stringify(s.sentMsgs)), [{ type: 'openOptions' }]);
 
     // Legacy searchSuffix migrates automatically
-    const migrated = setupContent({ searchSuffix: '', autoSearch: false });
+    const migrated = await setupContent({ searchSuffix: '', autoSearch: false });
     assert.strictEqual(migrated.$('q').value, 'Oasis Wonderwall');
 
     // Empty searchFormula skips autoSearch
-    const empty = setupContent({ searchFormula: '', autoSearch: true });
+    const empty = await setupContent({ searchFormula: '', autoSearch: true });
     assert.strictEqual(empty.$('q').value, '');
     assert.strictEqual(empty.sentMsgs.some((m) => m.type === 'search'), false);
 
     // Live storage.onChanged updates untouched query, but preserves user-edited query
-    const live = setupContent({ autoSearch: false });
+    const live = await setupContent({ autoSearch: false });
     assert.strictEqual(live.$('q').value, 'Oasis Wonderwall guitar backing track');
     live.emitStorage({ searchFormula: '{song} by {artist}', autoSearch: false });
     assert.strictEqual(live.$('q').value, 'Wonderwall by Oasis');
@@ -433,7 +451,7 @@ function setupOptions(stored = {}, opts = {}) {
 
   // 5. content.js: custom default scrollSpeed & storage.onChanged preservation vs update
   {
-    const s = setupContent({ scrollSpeed: 6 });
+    const s = await setupContent({ scrollSpeed: 6 });
     assert.strictEqual(s.$('scroll-speed').textContent, '6');
 
     s.$('scroll-up').onclick();
@@ -458,7 +476,7 @@ function setupOptions(stored = {}, opts = {}) {
 
   // 6. content.js: count-in sound/volume/overlay & shortcuts toggle
   {
-    const silent = setupContent({ beats: 2, bpm: 240, countInSound: false, countInOverlay: false });
+    const silent = await setupContent({ beats: 2, bpm: 240, countInSound: false, countInOverlay: false });
     silent.$('list').children[0].onclick();
     silent.msg({ event: 'onReady' });
     silent.$('play').onclick();
@@ -466,7 +484,7 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(silent.oscCalls.length, 0);
     assert.strictEqual(silent.$('overlay').textContent, '');
 
-    const customVol = setupContent({ beats: 2, bpm: 240, countInSound: true, countInVolume: 75 });
+    const customVol = await setupContent({ beats: 2, bpm: 240, countInSound: true, countInVolume: 75 });
     customVol.$('list').children[0].onclick();
     customVol.msg({ event: 'onReady' });
     customVol.$('play').onclick();
@@ -474,7 +492,7 @@ function setupOptions(stored = {}, opts = {}) {
     assert.strictEqual(customVol.oscCalls.length, 2);
     assert.strictEqual(customVol.gainCalls[0].v, 0.75);
 
-    const noKeys = setupContent({ shortcuts: false });
+    const noKeys = await setupContent({ shortcuts: false });
     assert.strictEqual(noKeys.key({ code: 'Space' }), false);
     assert.strictEqual(noKeys.key({ key: 'r' }), false);
     assert.strictEqual(noKeys.key({ key: 'l' }), false);
@@ -482,7 +500,7 @@ function setupOptions(stored = {}, opts = {}) {
 
   // 7. content.js: pos reset via storage.onChanged
   {
-    const s = setupContent({ pos: { x: 100, y: 80 }, collapsed: true });
+    const s = await setupContent({ pos: { x: 100, y: 80 }, collapsed: true });
     assert.strictEqual(s.$('panel').style.left, '100px');
     assert.strictEqual(s.$('panel').classList.contains('collapsed'), true);
 
@@ -501,8 +519,8 @@ function setupOptions(stored = {}, opts = {}) {
       pos: { x: 42, y: 84 },
       collapsed: true,
     });
-    assert.strictEqual(o.$('version').textContent, 'v1.4.0');
-    assert.strictEqual(o.$('aboutVersion').textContent, '(v1.4.0)');
+    assert.strictEqual(o.$('version').textContent, `v${manifest.version}`);
+    assert.strictEqual(o.$('aboutVersion').textContent, `(v${manifest.version})`);
     assert.strictEqual(o.docEl.dataset.theme, 'light');
     assert.strictEqual(o.$('searchFormula').value, 'karaoke {song} - {artist}');
     assert.strictEqual(o.$('searchPreview').textContent, 'Preview: "karaoke Wonderwall - Oasis"');
@@ -584,4 +602,4 @@ function setupOptions(stored = {}, opts = {}) {
   }
 
   console.log('ok');
-})();
+});
