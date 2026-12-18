@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JamTab – UG Backing Tracks",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Play YouTube guitar backing tracks with a count-in on Ultimate Guitar tab pages.",
   "permissions": ["storage"],
   "host_permissions": ["https://www.youtube.com/*"],
@@ -12,5 +12,10 @@
     "matches": ["https://tabs.ultimate-guitar.com/tab/*", "https://www.ultimate-guitar.com/tab/*"],
     "js": ["settings.js", "content.js"],
     "run_at": "document_idle"
+  }, {
+    "matches": ["https://www.youtube.com/embed/*"],
+    "js": ["embed.js"],
+    "all_frames": true,
+    "run_at": "document_end"
   }]
 }

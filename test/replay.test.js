@@ -229,6 +229,10 @@ async function setup() {
     const s = await setup();
     s.$('list').children[0].onclick();
     s.msg({ event: 'onReady' });
+    s.$('play').onclick();
+    await s.flushTimers();
+    s.key({ code: 'Space' });
+    s.cmds.length = 0;
 
     s.$('play').onclick();
     s.$('replay').onclick();

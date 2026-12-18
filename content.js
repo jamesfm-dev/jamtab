@@ -10,6 +10,10 @@
   if (document.getElementById('jamtab-host')) return;
 
   const YT = 'https://www.youtube.com';
+  const AD_SETTLE_MS = 350;
+  const PROBE_TIMEOUT_MS = 1500;
+  const PROBE_BUFFER_TIMEOUT_MS = 6000;
+  const AD_STATUS = 'Ad playing… waiting for track';
   const { DEFAULTS, normalizeSettings, resolveTheme, formatSearchQuery } = globalThis.JamTabSettings;
   const SCROLL_SPEEDS = [3, 5, 8, 12, 17, 23, 30, 40, 52, 65];
   const SCROLL_MIN = 1, SCROLL_MAX = SCROLL_SPEEDS.length;
@@ -17,7 +21,7 @@
   let tracks = [];
   let sel = -1;
   let ready = false;
-  let state = 'idle'; // idle | counting | playing
+  let state = 'idle'; // idle | probing | ad | counting | playing
   let pendingPlay = false;
   let count = null; // active count-in {cancel}
   const bad = new Set(); // video ids that can't be embedded
@@ -29,6 +33,20 @@
   let listenTimer = 0;
   let lastHref = location.href;
   let lastDetectedQuery = '';
+  let playSeq = 0;
+  let hasStartedTrack = false;
+  let domAd = false;
+  let msgAdFlag = false;
+  let msgAdVideo = false;
+  let probeMuted = false;
+  let probeTimer = 0;
+  let probeSettleTimer = 0;
+  let probeSeekTo = 0;
+  let probeFromEnd = false;
+  let adNeedsCountIn = false;
+  let adSeekTime = 0;
+  let lastTrackTime = 0;
+  let adStatusShown = false;
 
   const host = document.createElement('div');
   host.id = 'jamtab-host';
@@ -116,6 +134,8 @@
     const t = tracks[i];
     if (!t || !/^[\w-]{11}$/.test(t.id)) return;
     sel = i; ready = false; ytState = -1;
+    hasStartedTrack = false; lastTrackTime = 0; probeMuted = false;
+    clearProbeTimers(); resetAdState();
     clearInterval(listenTimer);
     const p = $('player');
     p.textContent = '';
@@ -135,9 +155,126 @@
     renderList();
   }
 
+  // ---------- ad-aware sync ----------
+  const isAdActive = () => domAd || msgAdFlag || msgAdVideo;
+
+  function clearProbeTimers() {
+    clearTimeout(probeTimer); probeTimer = 0;
+    clearTimeout(probeSettleTimer); probeSettleTimer = 0;
+  }
+
+  function unmuteProbe() {
+    if (!probeMuted) return;
+    probeMuted = false;
+    cmd('unMute');
+  }
+
+  function setAdStatus(on) {
+    if (on) {
+      adStatusShown = true;
+      setStatus(AD_STATUS);
+    } else if (adStatusShown) {
+      adStatusShown = false;
+      setStatus('');
+    }
+  }
+
+  function resetAdState() {
+    domAd = false;
+    msgAdFlag = false;
+    msgAdVideo = false;
+    adNeedsCountIn = false;
+    adSeekTime = 0;
+    setAdStatus(false);
+  }
+
+  function enterAdHold(needsCountIn, seekTime) {
+    playSeq++;
+    clearProbeTimers();
+    unmuteProbe();
+    if (count) { count.cancel(); count = null; }
+    stopScroll();
+    adNeedsCountIn = needsCountIn;
+    adSeekTime = seekTime;
+    state = 'ad';
+    setUi();
+    setAdStatus(true);
+  }
+
+  function onAdTransition(wasAd) {
+    const nowAd = isAdActive();
+    if (nowAd === wasAd) return;
+    if (nowAd) {
+      if (state === 'probing') enterAdHold(S.beats > 0, probeSeekTo);
+      else if (state === 'counting') enterAdHold(S.beats > 0, lastTrackTime);
+      else if (state === 'playing') enterAdHold(false, lastTrackTime);
+      return;
+    }
+    setAdStatus(false);
+    if (state !== 'ad') return;
+    hasStartedTrack = true;
+    const needsCount = adNeedsCountIn && S.beats > 0;
+    const seekTo = adSeekTime;
+    adNeedsCountIn = false;
+    if (needsCount) {
+      const seq = ++playSeq;
+      cmd('pauseVideo');
+      cmd('seekTo', [seekTo, true]);
+      runCountInAndPlay(seq, false);
+    } else {
+      state = 'playing';
+      setUi();
+      if (ytState !== 1) cmd('playVideo');
+      if (S.autoscroll) startScroll();
+    }
+  }
+
+  function updateDomAd(ad) {
+    const wasAd = isAdActive();
+    const prevDom = domAd;
+    domAd = !!ad;
+    if (prevDom && !domAd) {
+      msgAdFlag = false;
+      msgAdVideo = false;
+    }
+    onAdTransition(wasAd);
+  }
+
+  function updateMsgAd(info) {
+    const wasAd = isAdActive();
+    const trackId = tracks[sel] ? tracks[sel].id : '';
+    if (typeof info.adState === 'number') {
+      if (info.adState === 1 || info.adState === 2) msgAdFlag = true;
+      else if (info.adState === -1 || info.adState === 0) msgAdFlag = false;
+    } else if (typeof info.adState === 'boolean') {
+      msgAdFlag = info.adState;
+    }
+    if (typeof info.isAd === 'boolean') msgAdFlag = info.isAd;
+    if ('adVideoId' in info) msgAdFlag = typeof info.adVideoId === 'string' && info.adVideoId.length > 0;
+    if (info.videoData && typeof info.videoData.video_id === 'string' && info.videoData.video_id && trackId) {
+      msgAdVideo = info.videoData.video_id !== trackId;
+    }
+    onAdTransition(wasAd);
+  }
+
   function onPlayerState(ps) {
     if (ps === ytState) return;
     ytState = ps;
+    if (isAdActive() || state === 'ad') return;
+    if (state === 'probing') {
+      if (ps === 1) {
+        clearTimeout(probeTimer); probeTimer = 0;
+        if (!probeSettleTimer) {
+          const seq = playSeq;
+          probeSettleTimer = setTimeout(() => finishProbe(seq), AD_SETTLE_MS);
+        }
+      } else if (ps === 3 && !probeSettleTimer) {
+        clearTimeout(probeTimer);
+        const seq = playSeq;
+        probeTimer = setTimeout(() => finishProbe(seq), PROBE_BUFFER_TIMEOUT_MS);
+      }
+      return;
+    }
     if (ps === 0 && state !== 'counting') {
       if (loop && state === 'playing') {
         replay(true);
@@ -155,28 +292,45 @@
     if (e.origin !== YT || !f || e.source !== f.contentWindow) return;
     let m;
     try { m = JSON.parse(e.data); } catch (err) { return; }
+    if (m.event === 'jamtabAdState') {
+      updateDomAd(m.ad);
+      return;
+    }
     const info = m.info;
     if (m.event === 'onReady' || m.event === 'initialDelivery') {
       if (ready) return;
       ready = true;
       cmd('setVolume', [S.volume]);
       cmd('setPlaybackRate', [S.speed]);
+      post({ event: 'jamtabProbeAd' });
       if (pendingPlay) { pendingPlay = false; startPlay(); }
     } else if (m.event === 'infoDelivery' && info) {
-      if (info.currentTime != null || info.duration != null) {
-        const cur = info.currentTime != null ? info.currentTime : 0;
-        const dur = info.duration != null ? info.duration : 0;
-        $('time').textContent = `${fmt(cur)} / ${fmt(dur)}`;
+      updateMsgAd(info);
+      if (!isAdActive() && state !== 'ad' && state !== 'probing') {
+        if (info.currentTime != null || info.duration != null) {
+          const cur = info.currentTime != null ? info.currentTime : 0;
+          if (info.currentTime != null) lastTrackTime = cur;
+          const dur = info.duration != null ? info.duration : 0;
+          $('time').textContent = `${fmt(cur)} / ${fmt(dur)}`;
+        }
       }
       if (typeof info.playerState === 'number') onPlayerState(info.playerState);
     } else if (m.event === 'onStateChange' && typeof info === 'number') {
       onPlayerState(info);
     } else if (m.event === 'onError') {
+      const wasPending = pendingPlay || state === 'probing' || state === 'ad' || state === 'counting';
+      clearProbeTimers(); probeMuted = false; resetAdState();
       if (tracks[sel]) bad.add(tracks[sel].id);
       setStatus("That video can't be embedded; trying the next one.");
       const next = tracks.findIndex((t) => !bad.has(t.id));
       renderList();
-      if (next >= 0) selectTrack(next); else { pendingPlay = false; setStatus('No embeddable tracks found.'); }
+      if (next >= 0) {
+        if (wasPending) pendingPlay = true;
+        selectTrack(next);
+      } else {
+        stopAll(true);
+        setStatus('No embeddable tracks found.');
+      }
     }
   });
 
@@ -265,15 +419,45 @@
   }
 
   function stopAll(skipPause = false) {
+    playSeq++;
     pendingPlay = false;
+    clearProbeTimers();
+    unmuteProbe();
     if (count) { count.cancel(); count = null; }
     stopScroll();
+    setAdStatus(false);
     if (state !== 'idle' && !skipPause) cmd('pauseVideo');
     state = 'idle';
     setUi();
   }
 
-  async function startPlay(fromEnd = false) {
+  async function runCountInAndPlay(seq, fromEnd = false) {
+    state = 'counting'; setUi();
+    if (S.beats > 0 && (!(await countIn(S.beats, S.bpm)) || seq !== playSeq)) return;
+    if (seq !== playSeq) return;
+    if (!fromEnd || S.beats > 0) ytState = -1;
+    cmd('playVideo');
+    state = 'playing'; setUi();
+    if (S.autoscroll) startScroll();
+  }
+
+  function finishProbe(seq) {
+    if (seq !== playSeq || state !== 'probing' || isAdActive()) return;
+    clearProbeTimers();
+    hasStartedTrack = true;
+    if (S.beats > 0) {
+      cmd('pauseVideo');
+      cmd('seekTo', [probeSeekTo, true]);
+      unmuteProbe();
+      runCountInAndPlay(seq, probeFromEnd);
+    } else {
+      unmuteProbe();
+      state = 'playing'; setUi();
+      if (S.autoscroll) startScroll();
+    }
+  }
+
+  async function startPlay(fromEnd = false, forceFromZero = false) {
     if (S.beats > 0 && S.countInSound && S.countInVolume > 0) {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       audioCtx.resume();
@@ -281,30 +465,44 @@
     if (sel < 0) {
       const i = tracks.findIndex((t) => !bad.has(t.id));
       if (i < 0) return setStatus('No tracks to play');
-      pendingPlay = true; state = 'counting'; setUi();
+      pendingPlay = true; state = 'probing'; setUi();
       return selectTrack(i);
     }
-    if (!ready) { pendingPlay = true; state = 'counting'; setUi(); return; }
-    state = 'counting'; setUi();
-    if (S.beats > 0 && !(await countIn(S.beats, S.bpm))) return;
-    if (!fromEnd || S.beats > 0) ytState = -1;
-    cmd('playVideo');
-    state = 'playing'; setUi();
-    if (S.autoscroll) startScroll();
+    if (!ready) { pendingPlay = true; state = 'probing'; setUi(); return; }
+    if (isAdActive()) {
+      cmd('playVideo');
+      enterAdHold(S.beats > 0, forceFromZero ? 0 : lastTrackTime);
+      return;
+    }
+    if (!hasStartedTrack) {
+      const seq = ++playSeq;
+      clearProbeTimers();
+      state = 'probing'; setUi();
+      probeSeekTo = forceFromZero ? 0 : lastTrackTime;
+      probeFromEnd = fromEnd;
+      if (S.beats > 0) { probeMuted = true; cmd('mute'); }
+      ytState = -1;
+      cmd('playVideo');
+      probeTimer = setTimeout(() => finishProbe(seq), PROBE_TIMEOUT_MS);
+      return;
+    }
+    runCountInAndPlay(++playSeq, fromEnd);
   }
 
   const toggle = () => (state === 'idle' ? startPlay() : stopAll());
 
   function replay(fromEnd = false) {
-    stopAll(fromEnd || S.beats === 0);
+    const ad = isAdActive();
+    stopAll(fromEnd || S.beats === 0 || ad);
     if (sel < 0 && !tracks.some((t) => !bad.has(t.id))) return setStatus('No tracks to play');
     if (fromEnd || S.autoscroll) window.scrollTo(0, 0);
-    if (ready) {
+    if (ready && !ad) {
+      lastTrackTime = 0;
       cmd('seekTo', [0, true]);
       if (S.beats > 0) cmd('pauseVideo');
       $('time').textContent = $('time').textContent.replace(/^\d+:\d+/, '0:00');
     }
-    startPlay(fromEnd);
+    startPlay(fromEnd, true);
   }
 
   // ---------- events ----------
@@ -372,6 +570,8 @@
     setScrollSpeed(S.scrollSpeed);
     setLoop(false);
     tracks = []; sel = -1; ready = false; ytState = -1; bad.clear();
+    hasStartedTrack = false; lastTrackTime = 0; probeMuted = false;
+    clearProbeTimers(); resetAdState();
     $('player').textContent = 'Pick a track';
     renderList();
     refreshQuery();
